@@ -370,7 +370,7 @@ export class Environment {
     g.add(wire.mesh(surface('#232a38', { roughness: 0.7 }), { cast: false }));
     const glow = new THREE.InstancedMesh(
       turned([[0, -0.42], [0.1, -0.4], [0.17, -0.28], [0.16, -0.16], [0.08, -0.02], [0.06, 0]], 10),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color('#ff9d3a').multiplyScalar(4.2) }),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(3.4, 1.2, 0.42) }),
       bulbs.length,
     );
     bulbs.forEach((p, i) => glow.setMatrixAt(i, new THREE.Matrix4().makeTranslation(p.x, p.y - 0.18, p.z)));

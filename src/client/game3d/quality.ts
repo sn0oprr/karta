@@ -21,12 +21,14 @@ export interface Quality {
   shadowMap: number;
   /** Samples taken in the shadow map: more of them make a smoother penumbra. */
   shadowTaps: number;
+  /** The shadows are redrawn every so many frames: soft as they are, nobody sees them lag. */
+  shadowEvery: number;
 }
 
 const TIERS: Record<Tier, Quality> = {
-  high: { tier: 'high', pixelRatio: 2, maxPixels: 4.8e6, msaa: 4, ao: true, depthOfField: true, bloom: true, shadowMap: 2048, shadowTaps: 14 },
-  medium: { tier: 'medium', pixelRatio: 2, maxPixels: 1.7e6, msaa: 4, ao: false, depthOfField: false, bloom: true, shadowMap: 1536, shadowTaps: 9 },
-  low: { tier: 'low', pixelRatio: 1.35, maxPixels: 0.9e6, msaa: 2, ao: false, depthOfField: false, bloom: false, shadowMap: 1024, shadowTaps: 5 },
+  high: { tier: 'high', pixelRatio: 2, maxPixels: 4.8e6, msaa: 4, ao: true, depthOfField: true, bloom: true, shadowMap: 2048, shadowTaps: 14, shadowEvery: 1 },
+  medium: { tier: 'medium', pixelRatio: 2, maxPixels: 1.7e6, msaa: 4, ao: false, depthOfField: false, bloom: true, shadowMap: 1536, shadowTaps: 9, shadowEvery: 2 },
+  low: { tier: 'low', pixelRatio: 1.35, maxPixels: 0.9e6, msaa: 2, ao: false, depthOfField: false, bloom: false, shadowMap: 1024, shadowTaps: 5, shadowEvery: 3 },
 };
 
 const ORDER: Tier[] = ['high', 'medium', 'low'];

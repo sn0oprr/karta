@@ -312,6 +312,8 @@ export class DrinkProp {
   readonly lift = new THREE.Group();
   /** Invisible, generous click target. */
   readonly hit: THREE.Mesh;
+  /** Where the drinker's hand takes hold of it. */
+  readonly grip = new THREE.Object3D();
   /** The point that touches the lips, in `lift` space. */
   readonly lip = new THREE.Vector3();
   /** How far the cup tips toward the drinker at the mouth (radians). */
@@ -329,6 +331,8 @@ export class DrinkProp {
   private hoverTarget = 0;
   // Chicha parts.
   private hose: THREE.Mesh | null = null;
+  /** A point (in the world) the chicha's hose goes round, if any. */
+  hoseVia: THREE.Vector3 | null = null;
   private hoseMat: THREE.Material | null = null;
   private hosePort = new THREE.Vector3();
   private hoseEnd = new THREE.Vector3(1e9, 0, 0);
@@ -340,6 +344,7 @@ export class DrinkProp {
 
   constructor(readonly kind: DrinkId) {
     this.root.add(this.lift);
+    this.lift.add(this.grip);
     this.baseScale = kind === 'chicha' ? CHICHA_SCALE : CUP_SCALE;
     this.root.scale.setScalar(this.baseScale);
     switch (kind) {
@@ -394,10 +399,11 @@ export class DrinkProp {
     const body = new THREE.Mesh(turned([[0.12, 0.05], [0.15, 0.055], [0.15, 0.08], [0.2, 0.11], [0.245, 0.18], [0.28, 0.3], [0.302, 0.49], [0.296, 0.5], [0.285, 0.49], [0.268, 0.36]], 40), glazed('#ffffff', { map: china, side: THREE.DoubleSide }));
     const crema = new THREE.Mesh(new THREE.CircleGeometry(0.277, 32).rotateX(-Math.PI / 2), surface('#ffffff', { map: cremaTexture(), roughness: 0.34 }));
     crema.position.y = 0.435;
-    const handle = new THREE.Mesh(tapered([[0.285, 0.42, 0], [0.4, 0.44, 0], [0.455, 0.34, 0], [0.4, 0.22, 0], [0.25, 0.19, 0]], (t) => 0.032 - 0.01 * Math.sin(t * Math.PI), 18, 8), white);
+    const handle = new THREE.Mesh(tapered([[-0.285, 0.42, 0], [-0.4, 0.44, 0], [-0.455, 0.34, 0], [-0.4, 0.22, 0], [-0.25, 0.19, 0]], (t) => 0.032 - 0.01 * Math.sin(t * Math.PI), 18, 8), white);
     cup.add(body, crema, handle);
     this.lift.add(cup);
     this.lip.set(0, 0.5, 0.29);
+    this.grip.position.set(-0.4, 0.3, 0);
     this.tilt = 1.05;
     this.steamAt = new THREE.Vector3(0, 0.55, 0);
   }
@@ -435,6 +441,7 @@ export class DrinkProp {
     nuts.add(leaf, { at: [0.13, 0.69, -0.1], turn: [-0.5, -0.7, 0.1], scale: 1.15 }, '#4a8f3a');
     this.lift.add(nuts.mesh(surface('#ffffff', { roughness: 0.55, side: THREE.DoubleSide })));
     this.lip.set(0, 0.82, 0.28);
+    this.grip.position.set(-0.2, 0.3, 0);
     this.tilt = 1.0;
     this.steamAt = new THREE.Vector3(0, 0.85, 0);
   }
@@ -483,6 +490,7 @@ export class DrinkProp {
     );
     this.lift.add(bottle, label, neckLabel, straw);
     this.lip.set(0, 2.1, 0.36);
+    this.grip.position.set(-0.06, 1.12, 0);
     this.tilt = 0.3;
   }
 
@@ -561,6 +569,7 @@ export class DrinkProp {
     tip.add(along(turned([[0.0, -0.32], [0.07, -0.32], [0.1, -0.28], [0.1, -0.2], [0.07, -0.16], [0.07, -0.08], [0.09, -0.04], [0.075, 0.02], [0.06, 0.2], [0.055, 0.3], [0, 0.31]], 16)));
     this.lift.add(tip.mesh(metal(BRASS)));
     this.lip.set(0, 0, 0.32);
+    this.grip.position.set(0, 0, -0.18);
     // Tip angled up into the mouth, so the hose hangs down from it.
     this.tilt = -0.55;
     const tex = stripes('#1f4f9e', '#f0e6cf', 3, true);
@@ -681,6 +690,10 @@ export class DrinkProp {
       .add(new THREE.Vector3(0, -Math.min(1.3, span * 0.22), 0));
     const p2 = p1.clone().lerp(p3, 0.5);
     p2.y = Math.min(p1.y, p3.y) - Math.min(2.2, span * 0.28);
+    if (this.hoseVia) {
+      this.root.updateWorldMatrix(true, false);
+      this.root.worldToLocal(p2.copy(this.hoseVia));
+    }
     const curve = new THREE.CatmullRomCurve3([port.clone(), p1, p2, p3, end.clone()]);
     const geo = new THREE.TubeGeometry(curve, 56, 0.075, 7, false);
     if (this.hose) {
@@ -768,7 +781,7 @@ export async function performSip(o: SipOptions): Promise<void> {
   };
   prop.busy = true;
   try {
-    av?.setSipping(true);
+    av?.setSipping(true, prop.grip);
     await animator.run({ duration: 520, ease: ease.inOutCubic, owner: prop.lift, update: pose });
     if (!o.alive()) return;
     prop.setDrawing(true);

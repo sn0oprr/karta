@@ -34,7 +34,7 @@ import { Avatar } from './avatar';
 import { CARD_H, CARD_T, CARD_W, CardObject, CardStack } from './cardMesh';
 import { DrinkProp, type Drinker, avatarDrinker, performSip } from './drinks';
 import { buildChair } from './furniture';
-import { Confetti, Shockwave, Smoke } from './fx';
+import { Confetti, Shockwave, Smoke, TurnLight } from './fx';
 import {
   BELOTE_CARD_EXTENT,
   HAND_DEPTH,
@@ -46,6 +46,7 @@ import {
   deckYaw,
   drinkPosition,
   heldCardTransform,
+  hoseCorner,
   myHandRect,
   myHandTransform,
   pilePosition,
@@ -56,7 +57,7 @@ import {
   viewYaw,
 } from './layout';
 import type { Stage } from './stage';
-import { FELT_HALF, FRAME_HALF, FRAME_MID, FRAME_TOP, TABLE_EXTENT, tableEdgePoints } from './table';
+import { FRAME_HALF, FRAME_TOP, TABLE_EXTENT, tableEdgePoints } from './table';
 import { TrumpToken } from './trumpToken';
 import { animator, ease, flatQuat, moveObject, standQuat, wait } from './tween';
 import { type Ball, type Pt2, type Pt3, type Rect, fitSeatView, seatViewRanges } from './viewFit';
@@ -99,6 +100,9 @@ const MENU_GUESTS: { character: CharacterId; skin: number; drink: DrinkId }[] = 
 export type SfxName = 'deal' | 'lay' | 'capture' | 'chkobba' | 'flip' | 'hover' | 'select' | 'myTurn' | 'shuffle' | 'sweep';
 
 type CameraMode = 'menu' | 'seat';
+
+/** The light around cards: yours to play, chosen or taken, one of several ways to take. */
+const GLOW = { playable: '#ffc65a', chosen: '#ffb02e', either: '#5fd0ff' } as const;
 
 const AVATAR_SCALE = 0.88;
 const HELD_SCALE = 0.62;
@@ -197,7 +201,7 @@ export class Board {
   private piles: CardStack[] = [];
   private markers: CardObject[][] = [];
   private deck = new CardStack();
-  private turnBar: THREE.Mesh;
+  private turnLight = new TurnLight();
   // ── belote ──
   /** The trick in progress, in play order. */
   private trickObjs: { seat: number; obj: CardObject }[] = [];
@@ -230,7 +234,7 @@ export class Board {
   private camFov = 40;
   private camBlend = 1;
   private camFrom = { pos: new THREE.Vector3(), target: new THREE.Vector3(), fov: 40 };
-  private menuAngle = 0.3;
+  private menuTime = 0;
 
   constructor(stage: Stage, cb: BoardCallbacks) {
     this.stage = stage;
@@ -239,12 +243,7 @@ export class Board {
     stage.camera.add(this.handGroup);
     this.group.add(this.deck.root);
 
-    // A glowing bar lying along the frame on the side of the player whose turn it is.
-    const barMat = new THREE.MeshBasicMaterial({ color: '#ffd84d', transparent: true, opacity: 0.9, toneMapped: false });
-    this.turnBar = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, FELT_HALF * 1.3, 4, 12), barMat);
-    this.turnBar.visible = false;
-    this.group.add(this.turnBar);
-    this.group.add(this.trumpToken.root);
+    this.group.add(this.turnLight.root, this.trumpToken.root);
 
     this.confetti = new Confetti(stage.scene);
     this.shockwave = new Shockwave(stage.scene);
@@ -270,7 +269,7 @@ export class Board {
     if (!this.processing) void this.processQueue();
   }
 
-  /** Home screen: slow orbit around a table where four friends are mid-game. */
+  /** Home screen: the camera drifts before a table where four friends are mid-game. */
   showMenu() {
     this.room = null;
     this.queue = [];
@@ -561,6 +560,7 @@ export class Board {
           this.avatars[s] = av;
           this.avatarKeys[s] = key;
           this.group.add(av.root);
+          this.stage.settle();
         }
         av.setColor(AVATAR_COLORS[player.color] ?? AVATAR_COLORS[0]);
         av.setFaded(!player.connected);
@@ -635,7 +635,9 @@ export class Board {
     if (!prop) return;
     const v = this.viewOf(seat);
     const seatPos = avatarPosition(v, this.n);
-    const pos = prop.kind === 'chicha' ? chichaPosition(v, this.n) : drinkPosition(v, this.n);
+    const own = seat === this.mySeat;
+    const pos = prop.kind === 'chicha' ? chichaPosition(v, this.n, own) : drinkPosition(v, this.n);
+    prop.hoseVia = own ? hoseCorner(v, this.n) : null;
     prop.root.position.copy(pos);
     // Local +Z faces the drinker (the chicha's hose port, the cup's handle side).
     prop.root.rotation.y = Math.atan2(seatPos.x - pos.x, seatPos.z - pos.z);
@@ -690,7 +692,7 @@ export class Board {
     this.markers = [];
     this.clearBeloteTable();
     this.deck.setCount(0);
-    this.turnBar.visible = false;
+    this.turnLight.set(null);
   }
 
   private showDecorativeDeck() {
@@ -893,13 +895,10 @@ export class Board {
   private syncTurn(room: RoomView) {
     const g = room.game;
     if (!g || room.phase !== 'playing') {
-      this.turnBar.visible = false;
+      this.turnLight.set(null);
     } else {
       const v = this.viewOf(g.turn);
-      this.turnBar.visible = true;
-      this.turnBar.position.copy(viewDir(v, this.n)).multiplyScalar(FRAME_MID).setY(FRAME_TOP + 0.05);
-      // The capsule's axis (y) laid flat along the player's side of the frame.
-      this.turnBar.rotation.set(0, viewYaw(v, this.n), Math.PI / 2);
+      this.turnLight.set(viewYaw(v, this.n), g.turn === this.mySeat);
       // Avatars look at the player whose turn it is.
       const target = avatarPosition(v, this.n).setY(2.5);
       for (let s = 0; s < this.n; s++) {
@@ -1211,8 +1210,8 @@ export class Board {
       duration: 480,
       arc: 1.6,
     });
-    for (const t of targets) t.setGlow(1, '#ffc928');
-    c.setGlow(1, '#ffc928');
+    for (const t of targets) t.setGlow(1, GLOW.chosen);
+    c.setGlow(1, GLOW.chosen);
     this.cb.sfx('capture');
     await wait(260);
 
@@ -1281,7 +1280,7 @@ export class Board {
       if (!obj) return Promise.resolve();
       this.tableCards.delete(card.id);
       this.slotOf.delete(card.id);
-      obj.setGlow(0.7, '#9be7ff');
+      obj.setGlow(0.7, GLOW.either);
       return moveObject(obj.root, {
         position: pilePos.clone().setY(pile.topY + 0.05),
         quaternion: flatQuat(pileYaw, false),
@@ -1510,7 +1509,7 @@ export class Board {
     await wait(220);
     const win = this.trickObjs.find((t) => t.seat === trick.winner)?.obj;
     if (win) {
-      win.setGlow(1, '#ffc928');
+      win.setGlow(1, GLOW.chosen);
       void moveObject(win.root, { position: win.root.position.clone().setY(win.root.position.y + 0.12), duration: 160, ease: ease.outCubic });
     }
     this.cb.sfx('capture');
@@ -1638,6 +1637,8 @@ export class Board {
     cam.fov = this.camFrom.fov + (this.camFov - this.camFrom.fov) * k;
     cam.updateProjectionMatrix();
     cam.lookAt(tmpV);
+    // Everyone at the table stays sharp; what lies further off softens.
+    this.stage.setBackground(cam.position.distanceTo(tmpV) + 11, 26);
     // The hand is laid out for the field of view being blended to: scale it to the current one so
     // it keeps its size on screen meanwhile (cards near the camera's axis scale with tan(fov / 2)).
     const s = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)) / Math.tan(THREE.MathUtils.degToRad(this.camFov / 2));
@@ -1657,10 +1658,12 @@ export class Board {
         else if (r < 0.75) this.avatars[s]?.celebrate();
         else this.avatars[s]?.nod();
       }
-      this.menuAngle += dt * 0.06;
-      const r = 20;
-      this.camPos.set(Math.sin(this.menuAngle) * r, 7.5, Math.cos(this.menuAngle) * r);
-      this.camTarget.set(0, 0.5, 0);
+      // A slow sweep to and fro in front of the terrace, the sea and the café behind the table.
+      this.menuTime += dt;
+      const angle = 0.15 - 0.5 * Math.cos(this.menuTime * 0.075);
+      const r = 20.2;
+      this.camPos.set(Math.sin(angle) * r, 6.9 + 0.5 * Math.sin(this.menuTime * 0.11), Math.cos(angle) * r);
+      this.camTarget.set(0, 0.7, 0);
       this.camFov = this.stage.width / this.stage.height < 0.8 ? 58 : 40;
     }
     if (this.camBlend < 1) {
@@ -1674,11 +1677,7 @@ export class Board {
     this.shockwave.update(dt);
     this.smoke.update(dt);
 
-    // Turn bar pulse.
-    if (this.turnBar.visible) {
-      const m = this.turnBar.material as THREE.MeshBasicMaterial;
-      m.opacity = 0.55 + Math.sin(time * 4) * 0.35;
-    }
+    this.turnLight.update(dt, time);
     // Gentle pulse on capture previews.
     const pulse = 0.72 + Math.sin(time * 6) * 0.25;
     for (const id of this.previewIds) this.tableCards.get(id)?.setGlow(pulse);
@@ -1723,7 +1722,7 @@ export class Board {
       const ok = !legal || legal.has(c.cardId ?? '');
       c.setDim(active && !ok);
       if (c === this.selected) continue;
-      c.setGlow(active && ok ? 0.5 : 0, '#ffe27a');
+      c.setGlow(active && ok ? 0.62 : 0, GLOW.playable);
     }
   }
 
@@ -1808,7 +1807,7 @@ export class Board {
     const opts = captureOptions(parseCard(c.cardId), this.room.game.table);
     if (opts.length === 1) for (const x of opts[0]!) this.previewIds.add(x.id);
     else if (opts.length > 1) for (const o of opts) for (const x of o) this.previewIds.add(x.id);
-    for (const id of this.previewIds) this.tableCards.get(id)?.setGlow(0.85, opts.length === 1 ? '#ffc928' : '#7fe0ff');
+    for (const id of this.previewIds) this.tableCards.get(id)?.setGlow(0.85, opts.length === 1 ? GLOW.chosen : GLOW.either);
   }
 
   private select(c: CardObject) {
@@ -1823,7 +1822,7 @@ export class Board {
     if (this.selected && this.selected !== c) this.handLift.set(this.selected, 0);
     this.selected = c;
     this.handLift.set(c, 1);
-    c.setGlow(1, '#ffc928');
+    c.setGlow(1, GLOW.chosen);
     this.cb.sfx('select');
     this.layoutHand(true, 180);
     this.showPreview(c);
@@ -1951,7 +1950,7 @@ export class Board {
     if (!ids) return;
     for (const id of ids) {
       this.previewIds.add(id);
-      this.tableCards.get(id)?.setGlow(1, '#ffc928');
+      this.tableCards.get(id)?.setGlow(1, GLOW.chosen);
     }
   }
 

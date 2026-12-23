@@ -12,6 +12,8 @@ export function miniCard(card: Card | string, w = 44): HTMLCanvasElement {
   c.className = 'mini-card';
   c.style.width = `${w}px`;
   c.style.height = `${w * 1.5}px`;
-  c.getContext('2d')!.drawImage(src, 0, 0, c.width, c.height);
+  const ctx = c.getContext('2d')!;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(src, 0, 0, c.width, c.height);
   return c;
 }

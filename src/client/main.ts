@@ -21,7 +21,7 @@ import { teamOf } from '../shared/teams';
 import { drinkAudio } from './drinkAudio';
 import { Board, type SfxName } from './game3d/board';
 import { ensureCardFonts } from './game3d/cardArt';
-import { prewarmCardTextures, setMaxAnisotropy } from './game3d/cardMesh';
+import { prewarmCardTextures, setCardDetail } from './game3d/cardMesh';
 import { Environment } from './game3d/environment';
 import { PortraitStudio } from './game3d/portrait';
 import { Stage } from './game3d/stage';
@@ -86,7 +86,7 @@ class App {
 
   constructor() {
     this.stage = new Stage(stageEl);
-    setMaxAnisotropy(this.stage.renderer.capabilities.getMaxAnisotropy());
+    setCardDetail(this.stage.renderer.capabilities.getMaxAnisotropy(), this.stage.tier === 'high' ? 448 : 320);
     this.env = new Environment(this.stage.scene);
     new Table(this.stage.scene);
     this.board = new Board(this.stage, {
@@ -309,15 +309,22 @@ class App {
 
   private beloteWarm = false;
 
+  /** Builds card faces in an idle moment, so that the first deal does not stutter. */
+  warmCards(ids: string[]) {
+    const warm = () => {
+      prewarmCardTextures(this.stage.renderer, ids);
+      this.stage.settle();
+    };
+    if ('requestIdleCallback' in window) (window as Window).requestIdleCallback(warm, { timeout: 1500 });
+    else setTimeout(warm, 300);
+  }
+
   private onRoomMessage(m: RoomMessage) {
     this.tags.syncClock(m.room.serverTime);
     if (m.room.settings.game === 'belote' && !this.beloteWarm) {
       // Belote's own card faces, built ahead of the first deal.
       this.beloteWarm = true;
-      const ids = makeBeloteDeck().map((c) => c.id);
-      const warm = () => prewarmCardTextures(this.stage.renderer, ids);
-      if ('requestIdleCallback' in window) (window as Window).requestIdleCallback(warm, { timeout: 1500 });
-      else setTimeout(warm, 300);
+      this.warmCards(makeBeloteDeck().map((c) => c.id));
     }
     const first = !this.room || this.room.code !== m.room.code;
     const before = new Map((first ? [] : this.room!.seats).flatMap((p) => (p ? [[p.id, p.drink] as const] : [])));
@@ -607,11 +614,7 @@ async function boot() {
   // Fonts are needed by the card art: wait (briefly) before building textures.
   await ensureCardFonts();
   const app = new App();
-  // Build every card texture up front so the first deal does not stutter.
-  const ids = makeDeck().map((c) => c.id);
-  const warm = () => prewarmCardTextures(app.stage.renderer, ids);
-  if ('requestIdleCallback' in window) (window as Window).requestIdleCallback(warm, { timeout: 1500 });
-  else setTimeout(warm, 300);
+  app.warmCards(makeDeck().map((c) => c.id));
   (window as unknown as { karta: App }).karta = app;
 }
 

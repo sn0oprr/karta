@@ -5,6 +5,8 @@ import { sequence, surface, tinted } from './materials';
 import { SEA_Y } from './sky';
 
 const BLUES = ['#2b6cbd', '#3a7fcf', '#2a5fa8'];
+const STONE = '#e3c48f';
+const ROOFS = ['#c9a985', '#b98a68', '#d3bfa2'];
 /** Height of the hillside at the terrace's foot. */
 const TOP = -6.9;
 const INNER = 15;
@@ -70,19 +72,28 @@ export function buildVillage(): THREE.Group {
   const rnd = sequence(71);
   const b = new Batch();
   const cube = unit();
+  // House walls darken towards the street, which parts one house from the next.
+  const walls = unit();
+  {
+    const p = walls.attributes.position!;
+    const shade: number[] = [];
+    for (let i = 0; i < p.count; i++) shade.push(...(p.getY(i) > 0 ? [1, 1, 1] : [0.62, 0.66, 0.76]));
+    walls.setAttribute('color', new THREE.Float32BufferAttribute(shade, 3));
+  }
   const dome = new THREE.SphereGeometry(1, 14, 7, 0, Math.PI * 2, 0, Math.PI / 2);
   const vault = new THREE.CylinderGeometry(1, 1, 1, 12, 1, false, 0, Math.PI).rotateZ(Math.PI / 2).rotateX(-Math.PI / 2);
   const arch = new THREE.CircleGeometry(1, 10, 0, Math.PI);
+  const pane = new THREE.PlaneGeometry(1, 1);
 
   const house = (x: number, z: number, w: number, h: number, d: number, turn: number) => {
     const y = ground(x, z) - 0.7;
     b.frame({ at: [x, y, z], turn: [0, turn, 0] });
     const tone = rnd();
-    const white = tone < 0.72 ? '#fffdf8' : tone < 0.88 ? '#fbf0dc' : '#f3f5fa';
+    const white = tone < 0.6 ? '#fffdf8' : tone < 0.8 ? '#f7e3c4' : tone < 0.9 ? '#f3cfae' : '#eef2fa';
     const blue = BLUES[Math.floor(rnd() * BLUES.length)]!;
-    b.add(cube, { at: [0, h / 2, 0], scale: [w, h, d] }, white);
+    b.add(walls, { at: [0, h / 2, 0], scale: [w, h, d] }, white);
     // The roof terrace sits a little below its low walls.
-    b.add(cube, { at: [0, h - 0.02, 0], scale: [w - 0.34, 0.16, d - 0.34] }, '#dcd2c2');
+    b.add(cube, { at: [0, h - 0.02, 0], scale: [w - 0.34, 0.16, d - 0.34] }, ROOFS[Math.floor(rnd() * ROOFS.length)]);
     for (const m of [-1, 1]) {
       b.add(cube, { at: [m * (w / 2 - 0.08), h + 0.14, 0], scale: [0.18, 0.34, d + 0.04] }, white);
       b.add(cube, { at: [0, h + 0.14, m * (d / 2 - 0.08)], scale: [w + 0.04, 0.34, 0.18] }, white);
@@ -101,20 +112,27 @@ export function buildVillage(): THREE.Group {
       b.add(cube, { at: [rx, h + 0.75, -d * 0.16], scale: [w * s, 1.5, d * 0.55] }, white);
       b.add(cube, { at: [rx, h + 0.72, -d * 0.16 + d * 0.28], scale: [0.42, 0.9, 0.06] }, blue);
     }
-    // Shuttered windows on the two sides one can see, and a door.
-    for (const [side, len, off] of [[0, w, d / 2], [1, d, w / 2]] as const) {
+    // Shuttered windows on the three sides one can see, and a door towards the café.
+    for (const [side, len, off] of [[0, w, d / 2], [Math.PI / 2, d, w / 2], [-Math.PI / 2, d, w / 2]] as const) {
+      const [sin, cos] = [Math.sin(side), Math.cos(side)];
+      const flat = (geo: THREE.BufferGeometry, u: number, y: number, out: number, sw: number, sh: number, color: string) =>
+        b.add(geo, { at: [u * cos + (off + out) * sin, y, (off + out) * cos - u * sin], turn: [0, side, 0], scale: [sw, sh, 1] }, color);
       const n = Math.max(1, Math.round(len / 1.15));
       const floors = h > 2.7 ? 2 : 1;
       for (let f = 0; f < floors; f++) {
         for (let i = 0; i < n; i++) {
-          if (rnd() < 0.2) continue;
           const u = ((i + 0.5) / n - 0.5) * (len - 0.4);
           const wy = h - 0.95 - f * 1.35;
-          const isDoor = f === floors - 1 && i === Math.floor(n / 2) && side === 0;
-          const wh = isDoor ? 1.15 : 0.62;
-          const at: [number, number, number] = side ? [off, wy - (isDoor ? 0.2 : 0), u] : [u, wy - (isDoor ? 0.2 : 0), off];
-          b.add(cube, { at, scale: side ? [0.1, wh, 0.42] : [0.42, wh, 0.1] }, blue);
-          if (isDoor) b.add(arch, { at: [u, wy - 0.2 + wh / 2, off + 0.052], scale: [0.21, 0.21, 1] }, blue);
+          if (side === 0 && f === floors - 1 && i === Math.floor(n / 2)) {
+            const foot = wy - 0.8;
+            flat(pane, u, foot + 0.55, 0.02, 0.66, 1.1, STONE);
+            flat(arch, u, foot + 1.1, 0.02, 0.33, 0.33, STONE);
+            flat(pane, u, foot + 0.55, 0.04, 0.46, 1.1, blue);
+            flat(arch, u, foot + 1.1, 0.04, 0.23, 0.23, blue);
+          } else if (rnd() < 0.86) {
+            flat(pane, u, wy, 0.02, 0.56, 0.7, '#1c3557');
+            for (const m of [-1, 1]) flat(pane, u + m * 0.135, wy, 0.04, 0.24, 0.66, blue);
+          }
         }
       }
     }
@@ -167,7 +185,7 @@ export function buildVillage(): THREE.Group {
       const pick = rnd();
       if (pick < 0.74) {
         // Turned towards the café, give or take a street.
-        house(x, z, 2.5 + rnd() * 1.7, 1.9 + rnd() * 1.9, 2.4 + rnd() * 1.5, (Math.round((Math.PI / 2 - a - Math.PI) / 0.5) * 0.5) + Math.PI + (rnd() - 0.5) * 0.24);
+        house(x, z, 2.5 + rnd() * 1.7, 1.9 + rnd() * 1.9, 2.4 + rnd() * 1.5, Math.round((-Math.PI / 2 - a) / 0.5) * 0.5 + (rnd() - 0.5) * 0.24);
         if (rnd() < 0.4) tree(x + 2.3, z + 1.5);
         if (rnd() < 0.24) blossom(x - 1.9, z + 1.9);
       } else {

@@ -119,12 +119,15 @@ export function getCardGeometry(): THREE.BufferGeometry {
 
 // ─────────────────────────────── materials ───────────────────────────────
 
-let maxAnisotropy = 8;
-export function setMaxAnisotropy(n: number) {
-  maxAnisotropy = Math.max(1, n);
+/** Texture filtering and the width faces are drawn at (px). */
+const detail = { anisotropy: 8, width: 320 };
+
+/** Set before the first card is made: big sharp screens show faces larger than phones do. */
+export function setCardDetail(anisotropy: number, width: number) {
+  detail.anisotropy = Math.max(1, anisotropy);
+  detail.width = width;
 }
 
-const TEX_WIDTH = 320;
 const faceMaterials = new Map<string, THREE.MeshStandardMaterial>();
 let backMaterial: THREE.MeshStandardMaterial | null = null;
 let edgeMaterial: THREE.MeshStandardMaterial | null = null;
@@ -133,7 +136,7 @@ const textureCanvases = new Map<string, HTMLCanvasElement>();
 function makeTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = maxAnisotropy;
+  tex.anisotropy = detail.anisotropy;
   tex.generateMipmaps = true;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   return tex;
@@ -143,7 +146,7 @@ function makeTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
 export function cardCanvas(id: string | 'back'): HTMLCanvasElement {
   let c = textureCanvases.get(id);
   if (!c) {
-    c = makeCardCanvas(id === 'back' ? 'back' : faceOf(id), TEX_WIDTH);
+    c = makeCardCanvas(id === 'back' ? 'back' : faceOf(id), detail.width);
     textureCanvases.set(id, c);
   }
   return c;
@@ -152,7 +155,7 @@ export function cardCanvas(id: string | 'back'): HTMLCanvasElement {
 export function faceMaterial(id: string): THREE.MeshStandardMaterial {
   let m = faceMaterials.get(id);
   if (!m) {
-    m = new THREE.MeshStandardMaterial({ map: makeTexture(cardCanvas(id)), roughness: 0.62, metalness: 0 });
+    m = new THREE.MeshStandardMaterial({ map: makeTexture(cardCanvas(id)), roughness: 0.5, envMapIntensity: 0.9 });
     faceMaterials.set(id, m);
   }
   return m;
@@ -160,16 +163,16 @@ export function faceMaterial(id: string): THREE.MeshStandardMaterial {
 
 export function getBackMaterial(): THREE.MeshStandardMaterial {
   if (!backMaterial) {
-    backMaterial = new THREE.MeshStandardMaterial({ map: makeTexture(cardCanvas('back')), roughness: 0.55, metalness: 0 });
+    backMaterial = new THREE.MeshStandardMaterial({ map: makeTexture(cardCanvas('back')), roughness: 0.46 });
   }
   return backMaterial;
 }
 
 function edgeTexture(): THREE.CanvasTexture {
   const [c, ctx] = makeCanvas(8, 64);
-  ctx.fillStyle = '#f3ead6';
+  ctx.fillStyle = '#f4efe4';
   ctx.fillRect(0, 0, 8, 64);
-  ctx.fillStyle = '#c9bca3';
+  ctx.fillStyle = '#c4b9a6';
   for (let y = 0; y < 64; y += 8) ctx.fillRect(0, y, 8, 2);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -179,7 +182,7 @@ function edgeTexture(): THREE.CanvasTexture {
 }
 
 export function getEdgeMaterial(): THREE.MeshStandardMaterial {
-  if (!edgeMaterial) edgeMaterial = new THREE.MeshStandardMaterial({ color: '#f1e7d3', roughness: 0.8 });
+  if (!edgeMaterial) edgeMaterial = new THREE.MeshStandardMaterial({ color: '#f1ebdf', roughness: 0.8 });
   return edgeMaterial;
 }
 
@@ -192,32 +195,36 @@ export function prewarmCardTextures(renderer: THREE.WebGLRenderer, ids: string[]
 // ─────────────────────────────── glow ───────────────────────────────
 
 let glowTexture: THREE.CanvasTexture | null = null;
-/** Extra halo size around the card (world units). */
-const GLOW_MARGIN = 0.42;
+/** How far the light reaches beyond the card's edge (world units). */
+const GLOW_MARGIN = 0.3;
+/** The light is brighter than white paper, so that it blooms where the picture is post-processed. */
+const GLOW_STRENGTH = 1.35;
 const GLOW_W = CARD_W + GLOW_MARGIN * 2;
 const GLOW_H = CARD_H + GLOW_MARGIN * 2;
 
+/** A bright line hugging the card's edge, and the soft light it throws around it. */
 function getGlowTexture(): THREE.CanvasTexture {
   if (glowTexture) return glowTexture;
-  const pxPerUnit = 140;
-  const W = Math.round(GLOW_W * pxPerUnit);
-  const H = Math.round(GLOW_H * pxPerUnit);
+  const perUnit = 130;
+  const W = Math.round(GLOW_W * perUnit);
+  const H = Math.round(GLOW_H * perUnit);
   const [c, ctx] = makeCanvas(W, H);
-  const cw = CARD_W * pxPerUnit;
-  const ch = CARD_H * pxPerUnit;
-  const x = (W - cw) / 2;
-  const y = (H - ch) / 2;
-  const r = CARD_CORNER * CARD_W * pxPerUnit;
-  // A soft halo hugging the card outline (shadowBlur works in every browser, unlike ctx.filter).
-  ctx.shadowColor = 'rgba(255,255,255,1)';
-  ctx.fillStyle = 'white';
-  const grow = 9;
-  for (const blur of [40, 26, 14]) {
-    ctx.shadowBlur = blur;
-    ctx.beginPath();
-    ctx.roundRect(x - grow, y - grow, cw + grow * 2, ch + grow * 2, r + grow);
-    ctx.fill();
+  const img = ctx.createImageData(W, H);
+  const r = CARD_CORNER * CARD_W;
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      // Distance to the card's outline, in world units.
+      const dx = Math.abs((x + 0.5) / perUnit - GLOW_W / 2) - (CARD_W / 2 - r);
+      const dy = Math.abs((y + 0.5) / perUnit - GLOW_H / 2) - (CARD_H / 2 - r);
+      const d = Math.hypot(Math.max(dx, 0), Math.max(dy, 0)) + Math.min(Math.max(dx, dy), 0) - r;
+      const line = 1 - THREE.MathUtils.smoothstep(d, 0.013, 0.026);
+      const light = 0.55 * Math.exp(-Math.max(0, d) / 0.075) * (1 - THREE.MathUtils.smoothstep(d, GLOW_MARGIN * 0.5, GLOW_MARGIN * 0.96));
+      const i = (y * W + x) * 4;
+      img.data[i] = img.data[i + 1] = img.data[i + 2] = 255;
+      img.data[i + 3] = 255 * Math.max(line, light);
+    }
   }
+  ctx.putImageData(img, 0, 0);
   glowTexture = new THREE.CanvasTexture(c);
   glowTexture.colorSpace = THREE.SRGBColorSpace;
   return glowTexture;
@@ -225,6 +232,7 @@ function getGlowTexture(): THREE.CanvasTexture {
 
 // ─────────────────────────────── objects ───────────────────────────────
 
+let glowGeometry: THREE.PlaneGeometry | null = null;
 let dimGeometry: THREE.ShapeGeometry | null = null;
 let dimMaterial: THREE.MeshBasicMaterial | null = null;
 
@@ -248,14 +256,14 @@ export class CardObject {
 
     this.glowMat = new THREE.MeshBasicMaterial({
       map: getGlowTexture(),
-      color: '#ffc928',
       transparent: true,
       opacity: 0,
       depthWrite: false,
       side: THREE.DoubleSide,
       toneMapped: false,
     });
-    this.glow = new THREE.Mesh(new THREE.PlaneGeometry(GLOW_W, GLOW_H), this.glowMat);
+    glowGeometry ??= new THREE.PlaneGeometry(GLOW_W, GLOW_H);
+    this.glow = new THREE.Mesh(glowGeometry, this.glowMat);
     this.glow.position.z = -CARD_T / 2 - 0.003;
     this.glow.visible = false;
     this.glow.raycast = () => {};
@@ -272,7 +280,7 @@ export class CardObject {
 
   /** Shows a coloured halo behind the card (opacity 0 hides it). */
   setGlow(opacity: number, color?: THREE.ColorRepresentation) {
-    if (color !== undefined) this.glowMat.color.set(color);
+    if (color !== undefined) this.glowMat.color.set(color).multiplyScalar(GLOW_STRENGTH);
     this.glowMat.opacity = opacity;
     this.glow.visible = opacity > 0.01;
   }
@@ -290,7 +298,7 @@ export class CardObject {
     if (!on && !this.dim) return;
     if (!this.dim) {
       dimGeometry ??= new THREE.ShapeGeometry(roundedRectShape(CARD_W, CARD_H, CARD_CORNER * CARD_W), 5);
-      dimMaterial ??= new THREE.MeshBasicMaterial({ color: '#1d1b2e', transparent: true, opacity: 0.4, depthWrite: false });
+      dimMaterial ??= new THREE.MeshBasicMaterial({ color: '#141c3a', transparent: true, opacity: 0.46, depthWrite: false });
       this.dim = new THREE.Mesh(dimGeometry, dimMaterial);
       this.dim.position.z = CARD_T / 2 + 0.002;
       this.dim.raycast = () => {};
@@ -311,7 +319,6 @@ export class CardObject {
   dispose() {
     this.root.removeFromParent();
     this.glowMat.dispose();
-    (this.glow.geometry as THREE.BufferGeometry).dispose();
   }
 }
 

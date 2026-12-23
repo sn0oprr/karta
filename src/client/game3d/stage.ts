@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { addLightRig, castShadows, environmentMap, setShadowMapSize, setShadowTaps, setupRenderer } from './look';
 import { PostPipeline, canPostProcess } from './post';
-import { Governor, type Quality, isTier, pickTier, pixelRatioFor, qualityFor } from './quality';
+import { Governor, type Quality, type Tier, isTier, pickTier, pixelRatioFor, qualityFor } from './quality';
 import { animator } from './tween';
 import type { Rect } from './viewFit';
 
@@ -27,6 +27,7 @@ export class Stage {
   private notifiedH = 0;
   private last = performance.now();
   private running = false;
+  private drawn = 0;
   private shakeAmount = 0;
   private shakeOffset = new THREE.Vector3();
   /** Null where the browser cannot draw into floating-point images: the scene then goes straight to the screen. */
@@ -55,6 +56,7 @@ export class Stage {
     this.quality = qualityFor(tier);
     setShadowTaps(this.quality.shadowTaps);
     setupRenderer(this.renderer, true);
+    this.renderer.shadowMap.autoUpdate = false;
     this.renderer.domElement.className = 'stage-canvas';
     container.appendChild(this.renderer.domElement);
     this.post = post ? new PostPipeline(this.renderer, this.quality) : null;
@@ -115,6 +117,11 @@ export class Stage {
     const gl = this.renderer.getContext();
     const info = gl.getExtension('WEBGL_debug_renderer_info');
     return String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? '');
+  }
+
+  /** How much is being spent on the picture. */
+  get tier(): Tier {
+    return this.quality.tier;
   }
 
   /** The device cannot keep up: draw less. */
@@ -252,6 +259,7 @@ export class Stage {
   }
 
   private draw() {
+    this.renderer.shadowMap.needsUpdate = this.drawn++ % this.quality.shadowEvery === 0;
     if (this.post) this.post.render(this.scene, this.camera);
     else this.renderer.render(this.scene, this.camera);
   }

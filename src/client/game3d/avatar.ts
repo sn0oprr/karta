@@ -51,6 +51,12 @@ function scalp(hair: string, skin: string, line: Hairline, strength: number): Sk
   return (d, tint) => tint.lerp(target, strength * smoothstep(-0.03, 0.07, inHair(line, d)));
 }
 
+/** What the left hand's fingers close around, from the shoulder. */
+const GRASP = new THREE.Vector3(-HAND[0], HAND[1], HAND[2] - 0.22);
+const GRASP_DIR = GRASP.clone().normalize();
+const tmpV = new THREE.Vector3();
+const tmpQ = new THREE.Quaternion();
+
 /** Drawn just before the see-through avatar, so that only its nearest surface shows. */
 const depthOnly = new THREE.MeshBasicMaterial({ colorWrite: false });
 
@@ -72,6 +78,8 @@ export class Avatar {
   private readonly mouth: THREE.Mesh;
   /** The closed smile (or an open grin), hidden while talking. */
   private readonly smile: THREE.Mesh;
+  /** A laugh, for cheering. */
+  private readonly laugh: THREE.Mesh;
   /** Empty behind dark glasses. */
   private readonly eyes: Eye[];
   private readonly lidOpen: number;
@@ -93,6 +101,7 @@ export class Avatar {
   private armsUp = 0;
   private sip = 0;
   private sipTarget = 0;
+  private grip: THREE.Object3D | null = null;
   private puff = 0;
   private puffTarget = 0;
 
@@ -204,8 +213,10 @@ export class Avatar {
     this.smile = L.grin ? grin(shape) : smile(shape, L.lips ?? '#4d1f1c', !!L.lips);
     this.mouth = talkingMouth(shape, L.lips ?? '#7a3028');
     this.mouth.visible = false;
+    this.laugh = L.grin ? this.smile : grin(shape);
+    this.laugh.visible = !!L.grin;
     this.mouthAnchor.position.set(...LIPS);
-    this.head.add(this.smile, this.mouth, this.mouthAnchor);
+    this.head.add(this.smile, this.laugh, this.mouth, this.mouthAnchor);
 
     if (L.glasses) {
       const [frames, lenses] = [new Batch(), new Batch()];
@@ -320,9 +331,10 @@ export class Avatar {
     this.talkTarget = Math.min(1, level);
   }
 
-  /** Raises the left hand to the lips (cup or chicha hose) and closes the eyes with delight. */
-  setSipping(on: boolean) {
+  /** The left hand takes hold of `grip` (on the cup, or the chicha's mouthpiece) and the eyes close with delight. */
+  setSipping(on: boolean, grip?: THREE.Object3D) {
     this.sipTarget = on ? 1 : 0;
+    if (grip) this.grip = grip;
   }
 
   /** Round "o" mouth while blowing out chicha smoke. */
@@ -410,6 +422,7 @@ export class Avatar {
     this.head.rotation.y = this.headYaw * (1 - sip) + Math.sin(time * 0.6 + this.bobPhase) * 0.05;
     this.head.rotation.z = Math.sin(time * 0.9 + this.bobPhase) * 0.03;
 
+    const up = this.armsUp;
     const now = performance.now();
     if (this.eyes.length) {
       // Blink (and close the eyes with delight while sipping).
@@ -433,28 +446,34 @@ export class Avatar {
       });
     }
 
-    // Talking (or smoke-blowing) mouth; it falls open with joy, too.
+    // Talking (or smoke-blowing) mouth; cheering is all laughter.
     this.talk += (this.talkTarget - this.talk) * Math.min(1, dt * 18);
-    const voice = Math.max(this.talk, this.armsUp * 0.75);
+    const voice = this.talk;
     const blow = this.puff;
     const open = voice > 0.04 || blow > 0.05;
+    const laughing = !open && up > 0.08;
     this.mouth.visible = open;
-    this.smile.visible = !open;
+    this.smile.visible = !open && !laughing;
+    this.laugh.visible = laughing || (this.laugh === this.smile && !open);
     if (blow > 0.05) this.mouth.scale.set(0.55 + blow * 0.05, 0.12 + blow * 0.45, 1);
     else this.mouth.scale.set(1.1, 0.08 + voice * 0.75, 1);
-    const raised = 0.05 * Math.max(sip, this.armsUp, blow) + 0.04 * this.talk;
+    const raised = 0.05 * Math.max(sip, up, blow) + 0.04 * this.talk;
     this.brows.position.set(0, raised, 0);
     // Head tips back a little to drink.
     this.head.rotation.x = (open && blow < 0.05 ? -voice * 0.06 : 0) + sip * 0.18;
 
-    // Arms: cheering raises both, sipping brings the left hand to the mouth.
-    const up = this.armsUp;
-    // (Sipping angles bring the hand just under the cup, in front of the chin.)
-    this.armL.rotation.x = -up * 1.9 + sip * 1.1;
-    this.armR.rotation.x = -up * 1.9;
-    this.armL.rotation.z = up * 0.4;
-    this.armR.rotation.z = -up * 0.4;
-    this.armL.rotation.y = -sip * 0.28;
+    // Arms: cheering throws them up and apart (one hand stays with the cards, if there are any).
+    const free = this.handAnchor.children.length ? 0 : up;
+    this.armL.rotation.set(up * 1.9, up * 0.62, 0);
+    this.armR.rotation.set(free * 1.9, -free * 0.62, 0);
+    this.armL.scale.setScalar(1);
+    if (sip > 0.002 && this.grip) {
+      // Drinking takes the left hand to the cup, wherever that is on its way (a little stretch goes unseen).
+      const to = this.body.worldToLocal(this.grip.getWorldPosition(tmpV)).sub(this.armL.position);
+      const reach = to.length();
+      this.armL.quaternion.slerp(tmpQ.setFromUnitVectors(GRASP_DIR, to.divideScalar(reach)), sip);
+      this.armL.scale.setScalar(THREE.MathUtils.lerp(1, THREE.MathUtils.clamp(reach / GRASP.length(), 0.8, 1.25), sip));
+    }
   }
 
   /** Frees GPU resources (textures and shapes that others use too are kept). */

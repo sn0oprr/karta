@@ -431,7 +431,7 @@ function lanterns(spots: [number, number][]): THREE.Group {
     glow.add(turned([[0, 0.1], [0.27, 0.12], [0.42, 0.92], [0, 0.96]], 6));
   }
   g.add(frame.mesh(metal('#b98a3a', { roughness: 0.4 })));
-  const light = new THREE.MeshBasicMaterial({ color: new THREE.Color('#ffa94d').multiplyScalar(2.9) });
+  const light = new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(2.5, 0.95, 0.34) });
   g.add(glow.mesh(light, { cast: false, receive: false }));
   return g;
 }

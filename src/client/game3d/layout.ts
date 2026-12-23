@@ -63,9 +63,17 @@ export function drinkPosition(view: number, n: number): THREE.Vector3 {
   return n === 2 ? frontLeft(view, n, 4.3, 1.12) : frontLeft(view, n, 5.2, Math.PI / 4);
 }
 
-/** A chicha stands on the floor just outside the table's corner, front-left of its smoker. */
-export function chichaPosition(view: number, n: number): THREE.Vector3 {
-  return frontLeft(view, n, 6.2 * Math.SQRT2, Math.PI / 4).setY(FLOOR_Y);
+/**
+ * A chicha stands on the floor by its smoker's chair, on their left. The viewer's own (they have no
+ * chair in sight) stands further round the table, where the camera shows it.
+ */
+export function chichaPosition(view: number, n: number, own = false): THREE.Vector3 {
+  return frontLeft(view, n, 7.65, own ? 1.11 : 0.435).setY(FLOOR_Y);
+}
+
+/** The table's corner, front-left of a seat: the hose of the viewer's own chicha comes round it, not over the felt. */
+export function hoseCorner(view: number, n: number): THREE.Vector3 {
+  return frontLeft(view, n, 6.5 * Math.SQRT2, Math.PI / 4).setY(-2.4);
 }
 
 // ───────────────────────────── table slots ─────────────────────────────
