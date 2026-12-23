@@ -77,8 +77,13 @@ export class Batch {
     return this;
   }
 
+  get empty(): boolean {
+    return this.parts.length === 0;
+  }
+
   /**
-   * One geometry with positions, normals, colours and texture coordinates. With `tile`, those come from
+   * One geometry with positions, normals, colours and texture coordinates. (A part's own vertex colours
+   * are multiplied by the colour it was added with.) With `tile`, those come from
    * where each point is in the world (one repeat every `tile` units), so a texture has the same scale
    * on every part.
    */
@@ -101,6 +106,7 @@ export class Batch {
       const p = geo.attributes.position!;
       const n = geo.attributes.normal!;
       const t = geo.attributes.uv;
+      const own = geo.attributes.color;
       nm.getNormalMatrix(matrix);
       const flipped = matrix.determinant() < 0;
       for (let i = 0; i < p.count; i++) {
@@ -108,6 +114,11 @@ export class Batch {
         v.fromBufferAttribute(p, i).applyMatrix4(matrix).toArray(pos, k * 3);
         s.fromBufferAttribute(n, i).applyMatrix3(nm).normalize().toArray(nor, k * 3);
         color.toArray(col, k * 3);
+        if (own) {
+          col[k * 3]! *= own.getX(i);
+          col[k * 3 + 1]! *= own.getY(i);
+          col[k * 3 + 2]! *= own.getZ(i);
+        }
         if (tile > 0) {
           const ax = Math.abs(s.x);
           const ay = Math.abs(s.y);

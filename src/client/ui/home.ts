@@ -25,7 +25,7 @@ export interface HomeActions {
   rules: (game: GameKind) => void;
   profileChanged: () => void;
   /** Portrait of a character, if one can be drawn. */
-  portrait: (character: CharacterId, skin: number, color: number) => string | null;
+  portrait: (character: CharacterId, skin: number, color: number) => HTMLImageElement | null;
 }
 
 export interface HomeScreen {

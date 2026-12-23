@@ -161,7 +161,7 @@ export interface LightRig {
 
 /**
  * The sun, and a faint light from the sea side that draws the edge of heads and shoulders. The sky's
- * own light comes from `environmentMap`. `facing` −1 turns the rig round, for portraits (characters
+ * own light comes from `environmentMap`. `facing` −1 turns it all round, for portraits (characters
  * look towards −Z, so their camera stands there).
  */
 export function addLightRig(scene: THREE.Scene, facing: 1 | -1 = 1): LightRig {
@@ -172,18 +172,25 @@ export function addLightRig(scene: THREE.Scene, facing: 1 | -1 = 1): LightRig {
   edge.position.set(9 * facing, 7, -10 * facing);
   scene.add(sun, sun.target, edge);
   scene.environmentIntensity = 0.78;
+  if (facing < 0) scene.environmentRotation.y = Math.PI;
   return { sun };
 }
 
-/** Shadows from the sun over the terrace. */
-export function castShadows(sun: THREE.DirectionalLight, mapSize: number) {
+/** What the sun's shadows cover, seen from the sun, in world units around the table. */
+export interface ShadowReach {
+  left: number;
+  right: number;
+  bottom: number;
+  top: number;
+}
+
+const TERRACE: ShadowReach = { left: -18, right: 17, bottom: -14, top: 17 };
+
+/** Shadows from the sun, by default over the whole terrace. */
+export function castShadows(sun: THREE.DirectionalLight, mapSize: number, reach = TERRACE) {
   sun.castShadow = true;
-  const s = sun.shadow;
-  const cam = s.camera;
-  cam.left = -13;
-  cam.right = 13;
-  cam.top = 13;
-  cam.bottom = -13;
+  const cam = sun.shadow.camera;
+  Object.assign(cam, reach);
   cam.near = 2;
   cam.far = 52;
   cam.updateProjectionMatrix();
@@ -200,8 +207,7 @@ export function setShadowMapSize(sun: THREE.DirectionalLight, size: number) {
     s.map = null;
   }
   s.mapSize.set(size, size);
-  const texel = 26 / size;
-  s.radius = PENUMBRA / texel;
+  s.radius = PENUMBRA / ((s.camera.right - s.camera.left) / size);
   // The wider the filter, the further it reaches over a slanted surface.
   s.bias = -0.0012;
   s.normalBias = 0.055;

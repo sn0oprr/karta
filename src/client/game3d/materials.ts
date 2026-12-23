@@ -51,6 +51,27 @@ export function surface(color: THREE.ColorRepresentation, opts: SurfaceOptions =
   return mat;
 }
 
+/**
+ * Cloth in one colour, which may change, with a drawing over it: where the drawing is see-through, the
+ * cloth shows.
+ */
+export function dyed(color: THREE.ColorRepresentation, art: THREE.Texture, opts: SurfaceOptions = {}): THREE.MeshStandardMaterial {
+  const { seep: _, fuzz = 0.55, rim = 0.16, ...rest } = opts;
+  art.premultiplyAlpha = true;
+  const mat = new THREE.MeshStandardMaterial({ color, map: art, roughness: 0.86, metalness: 0, ...rest });
+  mat.onBeforeCompile = (shader) => {
+    patchSurface(shader, new THREE.Color(0, 0, 0), fuzz, rim);
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <map_fragment>',
+      /* glsl */ `
+	vec4 art = texture2D( map, vMapUv );
+	diffuseColor.rgb = diffuseColor.rgb * ( 1.0 - art.a ) + art.rgb;`,
+    );
+  };
+  mat.customProgramCacheKey = () => 'karta-dyed';
+  return mat;
+}
+
 /** Woven or knitted cloth. */
 export function cloth(color: THREE.ColorRepresentation, opts: SurfaceOptions = {}): THREE.MeshStandardMaterial {
   return surface(color, { roughness: 0.86, fuzz: 0.55, rim: 0.16, ...opts });
@@ -151,24 +172,26 @@ export function sequence(seed: number): () => number {
   };
 }
 
-/** Smooth tileable noise (value noise, several octaves), 0…1, as a `size`² grid. */
-export function noiseField(size: number, cells: number, octaves: number, seed: number): Float32Array {
+/** Smooth tileable noise (value noise, several octaves), 0…1, as a `size`² grid. `cells` may differ across and down. */
+export function noiseField(size: number, cells: number | readonly [number, number], octaves: number, seed: number): Float32Array {
+  const [across, down] = typeof cells === 'number' ? [cells, cells] : cells;
   const out = new Float32Array(size * size);
   let amp = 1;
   let total = 0;
   for (let o = 0; o < octaves; o++) {
-    const n = cells << o;
+    const n = across << o;
+    const m = down << o;
     const rnd = sequence(seed + o * 101 + 1);
-    const grid = new Float32Array(n * n);
+    const grid = new Float32Array(n * m);
     for (let i = 0; i < grid.length; i++) grid[i] = rnd();
     const step = n / size;
     for (let y = 0; y < size; y++) {
-      const fy = y * step;
+      const fy = (y * m) / size;
       const y0 = Math.floor(fy);
       const ty = fy - y0;
       const sy = ty * ty * (3 - 2 * ty);
-      const row0 = (y0 % n) * n;
-      const row1 = ((y0 + 1) % n) * n;
+      const row0 = (y0 % m) * n;
+      const row1 = ((y0 + 1) % m) * n;
       for (let x = 0; x < size; x++) {
         const fx = x * step;
         const x0 = Math.floor(fx);
@@ -308,22 +331,3 @@ export function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w
   ctx.arcTo(x, y, x + w, y, r);
   ctx.closePath();
 }
-
-// TEMP-SHIM (removed once every module is converted)
-export function toon(color: THREE.ColorRepresentation, opts: THREE.MeshStandardMaterialParameters = {}): THREE.MeshStandardMaterial {
-  return surface(color, opts);
-}
-export function addOutline(_mesh: THREE.Mesh, _thickness = 0.03, _color?: THREE.ColorRepresentation): THREE.Mesh {
-  return new THREE.Mesh();
-}
-export function outlineMaterial(_t = 0.03, _c: THREE.ColorRepresentation = '#000'): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({ visible: false });
-}
-export function toonMesh(
-  geometry: THREE.BufferGeometry,
-  color: THREE.ColorRepresentation,
-  opts: { outline?: number; cast?: boolean; receive?: boolean; material?: THREE.MeshStandardMaterialParameters } = {},
-): THREE.Mesh {
-  return solid(geometry, surface(color, opts.material), opts);
-}
-// END-TEMP-SHIM

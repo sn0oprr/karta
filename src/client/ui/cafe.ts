@@ -89,7 +89,7 @@ export class CafePicker {
 
     this.drinksEl.replaceChildren(
       ...DRINKS.map((d) => {
-        const img = this.studio.drinkURL(d.id);
+        const img = this.studio.drinkPicture(d.id);
         return h(
           'button',
           {
@@ -98,14 +98,15 @@ export class CafePicker {
             'aria-pressed': d.id === me.drink ? 'true' : 'false',
             onclick: () => d.id !== me.drink && this.pick({ drink: d.id }),
           },
-          img ? h('img', { src: img, alt: '' }) : h('span', { class: 'emoji' }, d.icon),
+          img ?? h('span', { class: 'emoji' }, d.icon),
           h('span', null, d.name),
         );
       }),
     );
 
     const tile = (c: (typeof CHARACTERS)[number]) => {
-      const img = this.studio.characterURL(c.id, me.skin, me.color);
+      const img = this.studio.character(c.id, me.skin, me.color);
+      if (isCrew(c.id)) img?.classList.add('photo');
       return h(
         'button',
         {
@@ -114,7 +115,7 @@ export class CafePicker {
           'aria-pressed': c.id === me.character ? 'true' : 'false',
           onclick: () => c.id !== me.character && this.pick({ character: c.id }),
         },
-        img ? h('img', { src: img, alt: '', class: isCrew(c.id) ? 'photo' : '' }) : h('span', { class: 'emoji' }, c.name[0]),
+        img ?? h('span', { class: 'emoji' }, c.name[0]),
         h('span', null, c.name),
       );
     };

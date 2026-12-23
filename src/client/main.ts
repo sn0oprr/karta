@@ -215,7 +215,7 @@ class App {
         start: () => void this.act('start'),
         leave: () => this.leaveRoom(),
       },
-      { cafe: this.cafe.el, portrait: (p) => this.studio.characterURL(p.character, p.skin, p.color) },
+      { cafe: this.cafe.el, portrait: (p) => this.studio.character(p.character, p.skin, p.color) },
     );
     this.tags = new SeatTags(this.stage, this.board);
     // The camera frames the table around the HUD.
@@ -486,7 +486,7 @@ class App {
         joinListed: (listing, code, spectate) => this.joinListed(listing, code, spectate),
         rules: (game) => showRules(game),
         profileChanged: () => this.net.updateProfile(),
-        portrait: (character, skin, color) => this.studio.characterURL(character, skin, color),
+        portrait: (character, skin, color) => this.studio.character(character, skin, color),
       },
       opts,
     );

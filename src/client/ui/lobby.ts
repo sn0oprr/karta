@@ -50,7 +50,7 @@ export async function shareRoom(code: string, game: GameKind = 'chkobba') {
 export function avatarDot(
   p: (Pick<PlayerInfo, 'name' | 'color' | 'character'> & { bot?: boolean }) | null,
   size = 34,
-  portrait: string | null = null,
+  portrait: HTMLImageElement | null = null,
 ): HTMLElement {
   return h(
     'span',
@@ -59,7 +59,7 @@ export function avatarDot(
       class: `avatar-dot ${portrait ? 'portrait' : ''} ${portrait && isCrew(p?.character) ? 'photo' : ''}`,
       style: { background: p ? (AVATAR_COLORS[p.color] ?? '#ccc') : 'transparent', width: `${size}px`, height: `${size}px` },
     },
-    portrait ? h('img', { src: portrait, alt: '' }) : p ? (p.bot ? '🤖' : initials(p.name)) : '',
+    portrait ?? (p ? (p.bot ? '🤖' : initials(p.name)) : ''),
   );
 }
 
@@ -67,7 +67,7 @@ export interface LobbyParts {
   /** The café order card (kept alive across updates). */
   cafe: HTMLElement;
   /** Portrait image of a player's character, if one can be drawn. */
-  portrait: (p: PlayerInfo) => string | null;
+  portrait: (p: PlayerInfo) => HTMLImageElement | null;
 }
 
 export class Lobby {
