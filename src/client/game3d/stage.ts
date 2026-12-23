@@ -1,4 +1,7 @@
 import * as THREE from 'three';
+import { addLightRig, castShadows, environmentMap, setShadowMapSize, setShadowTaps, setupRenderer } from './look';
+import { PostPipeline, canPostProcess } from './post';
+import { Governor, type Quality, isTier, pickTier, pixelRatioFor, qualityFor } from './quality';
 import { animator } from './tween';
 import type { Rect } from './viewFit';
 
@@ -26,6 +29,10 @@ export class Stage {
   private running = false;
   private shakeAmount = 0;
   private shakeOffset = new THREE.Vector3();
+  /** Null where the browser cannot draw into floating-point images: the scene then goes straight to the screen. */
+  private readonly post: PostPipeline | null;
+  private readonly governor: Governor | null;
+  private quality: Quality;
   width = 1;
   height = 1;
   /** Screen boxes (CSS px) covered by the HUD, refreshed on resize and twice a second. */
@@ -33,44 +40,33 @@ export class Stage {
 
   constructor(container: HTMLElement) {
     this.container = container;
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.NeutralToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    const post = canPostProcess();
+    // (With post-processing the scene's own image is the smoothed one, not the canvas.)
+    this.renderer = new THREE.WebGLRenderer({ antialias: !post, powerPreference: 'high-performance' });
+    const forced = new URLSearchParams(location.search).get('gfx');
+    const tier = pickTier({
+      forced,
+      touch: matchMedia('(pointer: coarse)').matches,
+      cores: navigator.hardwareConcurrency || 0,
+      gpu: this.gpuName(),
+    });
+    // A tier asked for in the address stays; otherwise the frame rate has the last word.
+    this.governor = isTier(forced) ? null : new Governor(tier, (q) => this.applyQuality(q));
+    this.quality = qualityFor(tier);
+    setShadowTaps(this.quality.shadowTaps);
+    setupRenderer(this.renderer, true);
     this.renderer.domElement.className = 'stage-canvas';
     container.appendChild(this.renderer.domElement);
+    this.post = post ? new PostPipeline(this.renderer, this.quality) : null;
 
-    this.camera = new THREE.PerspectiveCamera(40, 1, 0.1, 400);
+    this.camera = new THREE.PerspectiveCamera(40, 1, 0.5, 420);
     this.camera.position.set(0, 12, 11);
     this.camera.lookAt(0, 0, 0);
     this.scene.add(this.camera);
 
-    const hemi = new THREE.HemisphereLight('#d7ecff', '#f2c89b', 1.55);
-    this.scene.add(hemi);
-
-    this.sun = new THREE.DirectionalLight('#fff0d9', 2.6);
-    this.sun.position.set(-7, 16, 9);
-    this.sun.target.position.set(0, 0, 0);
-    this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(2048, 2048);
-    const sc = this.sun.shadow.camera;
-    sc.left = -11;
-    sc.right = 11;
-    sc.top = 11;
-    sc.bottom = -11;
-    sc.near = 1;
-    sc.far = 45;
-    this.sun.shadow.bias = -0.0004;
-    this.sun.shadow.normalBias = 0.02;
-    this.sun.shadow.radius = 4;
-    this.scene.add(this.sun, this.sun.target);
-
-    const fill = new THREE.DirectionalLight('#ffd7f0', 0.45);
-    fill.position.set(8, 6, -6);
-    this.scene.add(fill);
+    this.sun = addLightRig(this.scene).sun;
+    castShadows(this.sun, this.quality.shadowMap);
+    this.scene.environment = environmentMap(this.renderer);
 
     // Mobile toolbars and rotations resize the visual viewport, sometimes in several steps.
     const changed = () => this.viewportChanged();
@@ -103,10 +99,50 @@ export class Stage {
     if (w === this.width && h === this.height) return false;
     this.width = w;
     this.height = h;
-    this.renderer.setSize(w, h, false);
+    this.sizeBuffers();
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     return true;
+  }
+
+  private sizeBuffers() {
+    this.renderer.setPixelRatio(pixelRatioFor(this.quality, this.width, this.height, window.devicePixelRatio || 1));
+    this.renderer.setSize(this.width, this.height, false);
+    this.post?.setSize(this.renderer.domElement.width, this.renderer.domElement.height);
+  }
+
+  private gpuName(): string {
+    const gl = this.renderer.getContext();
+    const info = gl.getExtension('WEBGL_debug_renderer_info');
+    return String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? '');
+  }
+
+  /** The device cannot keep up: draw less. */
+  private applyQuality(q: Quality) {
+    const taps = q.shadowTaps !== this.quality.shadowTaps;
+    this.quality = q;
+    this.post?.configure(q);
+    setShadowMapSize(this.sun, q.shadowMap);
+    this.sizeBuffers();
+    if (!taps) return;
+    // Shaders already compiled keep their old, dearer shadows until a define tells them apart.
+    this.scene.traverse((o) => {
+      const m = (o as THREE.Mesh).material;
+      for (const mat of Array.isArray(m) ? m : m ? [m] : []) {
+        mat.defines = { ...mat.defines, SHADOW_TAPS: q.shadowTaps };
+        mat.needsUpdate = true;
+      }
+    });
+  }
+
+  /** Where the scenery starts to soften: `start` units from the camera, fully soft `span` further. */
+  setBackground(start: number, span: number) {
+    this.post?.setBackground(start, span);
+  }
+
+  /** Something heavy just loaded: do not judge the device by the next few frames. */
+  settle() {
+    this.governor?.settle(performance.now());
   }
 
   private scheduleResize() {
@@ -188,10 +224,12 @@ export class Stage {
     if (this.running) return;
     this.running = true;
     this.last = performance.now();
+    this.settle();
     this.renderer.setAnimationLoop((now: number) => this.frame(now));
   }
 
   private frame(now: number) {
+    this.governor?.frame(now, now - this.last);
     const dt = Math.min(0.1, (now - this.last) / 1000);
     this.last = now;
     animator.tick(now);
@@ -209,8 +247,13 @@ export class Stage {
       this.camera.position.add(this.shakeOffset);
       this.shakeAmount *= Math.pow(0.015, dt);
     } else this.shakeAmount = 0;
-    this.renderer.render(this.scene, this.camera);
+    this.draw();
     if (shaking) this.camera.position.sub(this.shakeOffset);
+  }
+
+  private draw() {
+    if (this.post) this.post.render(this.scene, this.camera);
+    else this.renderer.render(this.scene, this.camera);
   }
 
   /** Projects a world position to CSS pixels (x, y) — z > 1 means behind the camera. */

@@ -30,9 +30,10 @@ import {
   type RoomMessage,
   type RoomView,
 } from '../../shared/protocol';
-import { Avatar, buildChair } from './avatar';
+import { Avatar } from './avatar';
 import { CARD_H, CARD_T, CARD_W, CardObject, CardStack } from './cardMesh';
 import { DrinkProp, type Drinker, avatarDrinker, performSip } from './drinks';
+import { buildChair } from './furniture';
 import { Confetti, Shockwave, Smoke } from './fx';
 import {
   BELOTE_CARD_EXTENT,

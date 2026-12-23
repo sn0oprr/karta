@@ -6,9 +6,10 @@
 import * as THREE from 'three';
 import type { DrinkId } from '../../shared/protocol';
 import type { Avatar } from './avatar';
+import { Batch, bent, tapered, turned } from './batch';
 import { ensureCardFonts } from './cardArt';
 import type { Smoke } from './fx';
-import { addOutline, toon } from './materials';
+import { BRASS, canvasTexture, contactShade, glass, glazed, makeCanvas, metal, sequence, surface } from './materials';
 import { animator, ease, wait } from './tween';
 
 /** Scale of the table drinks and of the chicha (which stands on the floor). */
@@ -166,11 +167,143 @@ function bogaNeckTexture(): THREE.CanvasTexture {
   );
 }
 
-function lathe(points: [number, number][], segments = 24): THREE.LatheGeometry {
-  return new THREE.LatheGeometry(
-    points.map(([x, y]) => new THREE.Vector2(x, y)),
-    segments,
-  );
+/** Blue brushwork round a porcelain cup, as the potters of Nabeul paint it. */
+function chinaTexture(): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(512, 128);
+  ctx.fillStyle = '#fbf8f1';
+  ctx.fillRect(0, 0, 512, 128);
+  ctx.fillStyle = '#1f5fb0';
+  ctx.fillRect(0, 10, 512, 5);
+  ctx.fillRect(0, 20, 512, 14);
+  ctx.fillRect(0, 86, 512, 4);
+  ctx.fillStyle = '#d9a23c';
+  ctx.fillRect(0, 38, 512, 3);
+  for (let i = 0; i < 16; i++) {
+    ctx.save();
+    ctx.translate(i * 32 + 16, 63);
+    ctx.fillStyle = '#2f75c4';
+    for (let k = 0; k < 4; k++) {
+      ctx.rotate(Math.PI / 2);
+      ctx.beginPath();
+      ctx.ellipse(0, -8, 3.6, 7.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#d9a23c';
+    ctx.beginPath();
+    ctx.arc(0, 0, 3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#1f5fb0';
+    ctx.beginPath();
+    ctx.arc(16, 0, 2.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+  const tex = canvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  return tex;
+}
+
+/** The top of an express: hazelnut crema with a darker heart, still turning. */
+function cremaTexture(): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(128, 128);
+  const rnd = sequence(18);
+  const g = ctx.createRadialGradient(64, 64, 4, 64, 64, 64);
+  g.addColorStop(0, '#7a4522');
+  g.addColorStop(0.42, '#a5682f');
+  g.addColorStop(0.8, '#c98f4d');
+  g.addColorStop(1, '#8a5227');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 128, 128);
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 46; i++) {
+    const r = 6 + rnd() * 52;
+    const a = rnd() * Math.PI * 2;
+    ctx.strokeStyle = rnd() < 0.5 ? 'rgba(94,48,20,0.35)' : 'rgba(236,190,122,0.42)';
+    ctx.lineWidth = 1 + rnd() * 3.4;
+    ctx.beginPath();
+    ctx.arc(64 + (rnd() - 0.5) * 8, 64 + (rnd() - 0.5) * 8, r, a, a + 0.5 + rnd() * 1.5);
+    ctx.stroke();
+  }
+  return canvasTexture(c);
+}
+
+/** A gold band and small leaves enamelled on a tea glass; clear elsewhere. */
+function teaGlassTexture(): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(512, 256);
+  ctx.fillStyle = '#e8b64c';
+  ctx.fillRect(0, 4, 512, 14);
+  ctx.fillRect(0, 74, 512, 5);
+  for (let i = 0; i < 10; i++) {
+    const x = i * 51.2 + 25.6;
+    ctx.fillStyle = i % 2 ? '#c2343c' : '#1f8a5c';
+    for (const m of [-1, 1]) {
+      ctx.beginPath();
+      ctx.ellipse(x + m * 10, 48, 6, 13, m * 0.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#e8b64c';
+    ctx.beginPath();
+    ctx.arc(x, 36, 5, 0, Math.PI * 2);
+    ctx.arc(x + 25.6, 48, 3.6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const tex = canvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  return tex;
+}
+
+/** Gold tracery on the chicha's vase; clear elsewhere. */
+function vaseTexture(): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(1024, 512);
+  ctx.strokeStyle = '#f0c767';
+  ctx.fillStyle = '#f0c767';
+  ctx.lineCap = 'round';
+  // (Rows run along the profile: the vase's foot is at the bottom.)
+  for (const [y, w] of [[96, 8], [112, 3], [330, 3], [344, 8]] as const) {
+    ctx.fillRect(0, y, 1024, w);
+  }
+  for (let i = 0; i < 8; i++) {
+    const x = i * 128 + 64;
+    ctx.lineWidth = 6;
+    for (const m of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(x, 318);
+      ctx.bezierCurveTo(x + m * 60, 290, x + m * 58, 190, x, 128);
+      ctx.stroke();
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(x + m * 22, 240, 14, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    for (let k = 0; k < 8; k++) {
+      ctx.save();
+      ctx.translate(x, 205);
+      ctx.rotate((k * Math.PI) / 4);
+      ctx.beginPath();
+      ctx.ellipse(0, -13, 4.5, 10, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.beginPath();
+    ctx.arc(x + 64, 160, 6, 0, Math.PI * 2);
+    ctx.arc(x + 64, 290, 6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const tex = canvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  return tex;
+}
+
+/** A lump of charcoal, ash on its edges (kept apart from its colour, which glows). */
+function coalGeometry(): THREE.BufferGeometry {
+  const geo = new THREE.BoxGeometry(0.24, 0.15, 0.21, 2, 2, 2);
+  const p = geo.attributes.position!;
+  for (let i = 0; i < p.count; i++) {
+    const [x, y, z] = [p.getX(i), p.getY(i), p.getZ(i)];
+    const k = 1 + 0.12 * Math.sin(x * 41 + y * 57) - (Math.abs(x) > 0.11 && Math.abs(z) > 0.1 ? 0.12 : 0);
+    p.setXYZ(i, x * k, y * k, z * k);
+  }
+  return geo;
 }
 
 export class DrinkProp {
@@ -232,38 +365,37 @@ export class DrinkProp {
     this.hit.userData.drink = this;
     this.root.add(this.hit);
     this.root.traverse((o) => {
-      if (o instanceof THREE.Mesh && o !== this.hit && o.name !== 'outline') o.castShadow = true;
+      if (!(o instanceof THREE.Mesh) || o === this.hit) return;
+      // Glass lets the light through (what it holds casts the shadow).
+      o.castShadow = !(o.material as THREE.Material).transparent;
+      o.receiveShadow = true;
     });
   }
 
   // ─────────────────────────────── builders ───────────────────────────────
 
   private buildExpress() {
-    const china = toon('#fbf8f1');
-    const saucer = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.38, 0.06, 28), china);
-    saucer.position.y = 0.03;
-    addOutline(saucer, 0.02);
-    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.022, 6, 32), toon('#2f7fd6'));
-    rim.rotation.x = Math.PI / 2;
-    rim.position.y = 0.065;
-    this.root.add(saucer, rim);
+    const china = chinaTexture();
+    const white = glazed('#fbf8f1', { side: THREE.DoubleSide });
+    // Saucer, with a sugar lump and a little spoon.
+    const saucer = new THREE.Mesh(turned([[0, 0.02], [0.24, 0.02], [0.27, 0], [0.31, 0.015], [0.5, 0.075], [0.515, 0.09], [0.5, 0.1], [0.3, 0.045], [0, 0.04]], 40), white);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.475, 0.012, 6, 48).rotateX(Math.PI / 2), glazed('#1f5fb0'));
+    rim.position.y = 0.094;
+    const sugar = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.07, 0.07), surface('#ffffff', { roughness: 0.95 }));
+    sugar.position.set(-0.36, 0.105, 0.1);
+    sugar.rotation.y = 0.5;
+    const spoon = new Batch();
+    spoon.add(tapered([[-0.1, 0.09, 0.4], [0.15, 0.1, 0.41], [0.42, 0.13, 0.36]], (t) => 0.012 + 0.008 * t, 10, 6));
+    spoon.add(new THREE.SphereGeometry(0.06, 14, 8), { at: [-0.16, 0.09, 0.395], scale: [1.35, 0.35, 0.85] });
+    this.root.add(saucer, rim, sugar, spoon.mesh(metal('#d8dbe0', { roughness: 0.2 })));
 
     const cup = new THREE.Group();
-    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.21, 0.44, 24, 1, true), toon('#fbf8f1', { side: THREE.DoubleSide }));
-    body.position.y = 0.28;
-    addOutline(body, 0.02);
-    const bottom = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.21, 0.03, 20), china);
-    bottom.position.y = 0.075;
-    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.287, 0.272, 0.06, 24, 1, true), toon('#2f7fd6'));
-    band.position.y = 0.4;
-    const crema = new THREE.Mesh(new THREE.CylinderGeometry(0.275, 0.275, 0.02, 24), toon('#c0864b'));
-    crema.position.y = 0.45;
-    const heart = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.012, 16), toon('#7a4423'));
-    heart.position.y = 0.462;
-    const handle = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.035, 8, 14, Math.PI * 1.25), china);
-    handle.rotation.z = -Math.PI * 0.625;
-    handle.position.set(0.33, 0.29, 0);
-    cup.add(body, bottom, band, crema, heart, handle);
+    // (Outside from the foot up, over the lip, and down inside.)
+    const body = new THREE.Mesh(turned([[0.12, 0.05], [0.15, 0.055], [0.15, 0.08], [0.2, 0.11], [0.245, 0.18], [0.28, 0.3], [0.302, 0.49], [0.296, 0.5], [0.285, 0.49], [0.268, 0.36]], 40), glazed('#ffffff', { map: china, side: THREE.DoubleSide }));
+    const crema = new THREE.Mesh(new THREE.CircleGeometry(0.277, 32).rotateX(-Math.PI / 2), surface('#ffffff', { map: cremaTexture(), roughness: 0.34 }));
+    crema.position.y = 0.435;
+    const handle = new THREE.Mesh(tapered([[0.285, 0.42, 0], [0.4, 0.44, 0], [0.455, 0.34, 0], [0.4, 0.22, 0], [0.25, 0.19, 0]], (t) => 0.032 - 0.01 * Math.sin(t * Math.PI), 18, 8), white);
+    cup.add(body, crema, handle);
     this.lift.add(cup);
     this.lip.set(0, 0.5, 0.29);
     this.tilt = 1.05;
@@ -271,35 +403,37 @@ export class DrinkProp {
   }
 
   private buildTea() {
-    const glassMat = new THREE.MeshPhongMaterial({
-      color: '#e8f6ff',
-      transparent: true,
-      opacity: 0.36,
-      shininess: 90,
-      specular: '#ffffff',
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    const glass = new THREE.Mesh(new THREE.CylinderGeometry(0.29, 0.23, 0.82, 20, 1, true), glassMat);
-    glass.position.y = 0.41;
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.23, 0.23, 0.06, 20), glassMat);
-    base.position.y = 0.03;
-    const tea = new THREE.Mesh(new THREE.CylinderGeometry(0.265, 0.225, 0.6, 20), toon('#b5501a'));
-    tea.position.y = 0.36;
-    const foam = new THREE.Mesh(new THREE.CylinderGeometry(0.268, 0.268, 0.04, 20), toon('#f0c27e'));
-    foam.position.y = 0.67;
-    this.lift.add(glass, base, tea, foam);
+    // Dark mint tea fills the glass to a finger below the rim; light comes through it.
+    const tea = new THREE.Mesh(
+      turned([[0, 0.07], [0.2, 0.07], [0.225, 0.12], [0.268, 0.64], [0, 0.65]], 32),
+      surface('#7c2a06', { roughness: 0.12, emissive: '#7a2602', emissiveIntensity: 0.42 }),
+    );
+    const foam = new THREE.Mesh(new THREE.TorusGeometry(0.246, 0.02, 6, 32).rotateX(Math.PI / 2), surface('#e9bd7c', { roughness: 0.6 }));
+    foam.position.y = 0.652;
+    const cup = new THREE.Mesh(turned([[0, 0.0], [0.21, 0], [0.235, 0.03], [0.24, 0.09], [0.292, 0.8], [0.29, 0.82], [0.282, 0.81]], 36), glass('#a9c0c6', { side: THREE.DoubleSide, body: 0.05, edge: 0.6 }));
+    cup.renderOrder = 2;
+    const enamel = new THREE.Mesh(new THREE.CylinderGeometry(0.2945, 0.2425, 0.7, 40, 1, true), surface('#ffffff', { map: teaGlassTexture(), transparent: true, depthWrite: false, roughness: 0.35, metalness: 0.2 }));
+    enamel.position.y = 0.46;
+    enamel.renderOrder = 3;
+    this.lift.add(tea, foam, cup, enamel);
     // Tay bel bondok: pine nuts floating on top.
-    const nutMat = toon('#f6e6bd');
-    for (let i = 0; i < 8; i++) {
-      const nut = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 6), nutMat);
+    const nuts = new Batch();
+    for (let i = 0; i < 9; i++) {
       const a = i * 2.4 + 0.3;
-      const r = 0.06 + ((i * 37) % 10) / 70;
-      nut.scale.set(1, 0.55, 1.9);
-      nut.position.set(Math.cos(a) * r, 0.695, Math.sin(a) * r);
-      nut.rotation.y = a * 1.7;
-      this.lift.add(nut);
+      const r = 0.05 + ((i * 37) % 10) / 62;
+      nuts.add(turned([[0, -0.09], [0.022, -0.07], [0.038, -0.02], [0.034, 0.03], [0.015, 0.075], [0, 0.085]], 8), {
+        at: [Math.cos(a) * r, 0.668, Math.sin(a) * r],
+        turn: [Math.PI / 2 - 0.1, a * 1.7, 0],
+      }, i % 3 ? '#f6e3b4' : '#ecd092');
     }
+    const mint = new THREE.Shape();
+    mint.moveTo(0, 0);
+    mint.quadraticCurveTo(0.11, 0.1, 0, 0.26);
+    mint.quadraticCurveTo(-0.11, 0.1, 0, 0);
+    const leaf = new THREE.ShapeGeometry(mint, 6);
+    nuts.add(leaf, { at: [0.12, 0.69, -0.1], turn: [-0.9, 0.6, 0.2] }, '#5fa548');
+    nuts.add(leaf, { at: [0.13, 0.69, -0.1], turn: [-0.5, -0.7, 0.1], scale: 1.15 }, '#4a8f3a');
+    this.lift.add(nuts.mesh(surface('#ffffff', { roughness: 0.55, side: THREE.DoubleSide })));
     this.lip.set(0, 0.82, 0.28);
     this.tilt = 1.0;
     this.steamAt = new THREE.Vector3(0, 0.85, 0);
@@ -307,99 +441,77 @@ export class DrinkProp {
 
   /** Boga Cidre: a long-necked bottle of golden-brown cider soda, gold labels on the body and the neck. */
   private buildBoga() {
-    const glass = new THREE.MeshPhongMaterial({ color: '#8c4c16', shininess: 90, specular: '#ffffff' });
+    // Brown glass with the light coming through it, cold enough to shine.
     const bottle = new THREE.Mesh(
-      lathe([
-        [0, 0],
-        [0.2, 0],
-        [0.235, 0.03],
-        [0.24, 0.08],
-        [0.24, 0.6],
-        // A little waist, then the dimpled band.
-        [0.226, 0.65],
-        [0.236, 0.7],
-        [0.242, 0.76],
-        [0.236, 0.82],
-        // Shoulder and long neck.
-        [0.218, 0.88],
-        [0.17, 0.98],
-        [0.136, 1.06],
-        [0.113, 1.27],
-        [0.104, 1.43],
-        [0.12, 1.46],
-        [0.12, 1.53],
-        [0, 1.53],
-      ]),
-      glass,
+      turned(
+        [
+          [0, 0],
+          [0.2, 0],
+          [0.235, 0.03],
+          [0.24, 0.08],
+          [0.24, 0.6],
+          // A little waist, then the dimpled band.
+          [0.226, 0.65],
+          [0.236, 0.7],
+          [0.242, 0.76],
+          [0.236, 0.82],
+          // Shoulder and long neck.
+          [0.218, 0.88],
+          [0.17, 0.98],
+          [0.136, 1.06],
+          [0.113, 1.27],
+          [0.104, 1.43],
+          [0.12, 1.46],
+          [0.12, 1.53],
+          [0.075, 1.535],
+          [0.07, 1.46],
+        ],
+        40,
+      ),
+      glazed('#4c2108', { roughness: 0.3, emissive: '#7a3a08', emissiveIntensity: 0.3, clearcoat: 1, clearcoatRoughness: 0.05, side: THREE.DoubleSide }),
     );
-    addOutline(bottle, 0.02);
-    const label = new THREE.Mesh(new THREE.CylinderGeometry(0.247, 0.247, 0.44, 32, 1, true), toon('#ffffff', { map: bogaLabelTexture() }));
+    const paper = (map: THREE.Texture) => glazed('#ffffff', { map, roughness: 0.5, clearcoat: 0.35, clearcoatRoughness: 0.3 });
+    const label = new THREE.Mesh(new THREE.CylinderGeometry(0.247, 0.247, 0.44, 40, 1, true), paper(bogaLabelTexture()));
     label.position.y = 0.35;
-    const neckLabel = new THREE.Mesh(new THREE.CylinderGeometry(0.117, 0.141, 0.2, 24, 1, true), toon('#ffffff', { map: bogaNeckTexture() }));
+    const neckLabel = new THREE.Mesh(new THREE.CylinderGeometry(0.117, 0.141, 0.2, 32, 1, true), paper(bogaNeckTexture()));
     neckLabel.position.y = 1.165;
-    const shineMat = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.45 });
-    const shine = new THREE.Mesh(new THREE.CapsuleGeometry(0.028, 0.42, 3, 6), shineMat);
-    shine.position.set(-0.135, 0.36, 0.19);
-    const shine2 = new THREE.Mesh(new THREE.CapsuleGeometry(0.022, 0.14, 3, 6), shineMat);
-    shine2.position.set(-0.135, 0.76, 0.195);
     const strawTex = stripes('#ffffff', '#e63946', 4, false);
     strawTex.repeat.set(8, 1);
     const straw = new THREE.Mesh(
-      new THREE.TubeGeometry(
-        new THREE.CatmullRomCurve3([
-          new THREE.Vector3(0, 0.9, 0),
-          new THREE.Vector3(0, 1.66, 0),
-          new THREE.Vector3(0, 1.94, 0.03),
-          new THREE.Vector3(0, 2.06, 0.16),
-          new THREE.Vector3(0, 2.1, 0.34),
-        ]),
-        24,
-        0.035,
-        6,
-      ),
-      toon('#ffffff', { map: strawTex }),
+      bent([[0, 0.9, 0], [0, 1.66, 0], [0, 1.94, 0.03], [0, 2.06, 0.16], [0, 2.1, 0.34]], 0.035, 28, 10),
+      surface('#ffffff', { map: strawTex, roughness: 0.4 }),
     );
-    this.lift.add(bottle, label, neckLabel, shine, shine2, straw);
+    this.lift.add(bottle, label, neckLabel, straw);
     this.lip.set(0, 2.1, 0.36);
     this.tilt = 0.3;
   }
 
   private buildChicha() {
-    const gold = toon('#e8b54a');
-    // Glass base: you see the water bubble through it.
-    const vase = new THREE.Mesh(
-      lathe(
-        [
-          [0, 0],
-          [0.62, 0],
-          [0.7, 0.06],
-          [0.98, 0.42],
-          [1.06, 0.85],
-          [0.98, 1.3],
-          [0.72, 1.72],
-          [0.42, 2.02],
-          [0.3, 2.22],
-          [0.36, 2.32],
-          [0, 2.32],
-        ],
-        28,
-      ),
-      toon('#1fae9b', { transparent: true, opacity: 0.62, depthWrite: false }),
-    );
-    addOutline(vase, 0.03);
-    const water = new THREE.Mesh(new THREE.CylinderGeometry(0.93, 0.66, 0.9, 24), toon('#9fe3ef', { transparent: true, opacity: 0.55, depthWrite: false }));
-    water.position.y = 0.5;
-    const shine = new THREE.Mesh(new THREE.CapsuleGeometry(0.06, 0.8, 3, 6), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.5 }));
-    shine.position.set(-0.55, 0.95, -0.72);
-    shine.rotation.z = 0.15;
-    const baseRing = new THREE.Mesh(new THREE.TorusGeometry(0.66, 0.06, 6, 28), gold);
-    baseRing.rotation.x = Math.PI / 2;
-    baseRing.position.y = 0.04;
-    this.root.add(vase, water, shine, baseRing);
-    const bubbleMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
+    // Glass base with gold tracery: you see the water bubble through it.
+    const profile = [
+      [0.02, 0.03],
+      [0.6, 0.03],
+      [0.72, 0.1],
+      [0.97, 0.42],
+      [1.06, 0.85],
+      [0.98, 1.3],
+      [0.72, 1.72],
+      [0.42, 2.02],
+      [0.31, 2.22],
+      [0.36, 2.34],
+    ] as const;
+    const vase = new THREE.Mesh(turned(profile, 48), glass('#1fb39c', { side: THREE.DoubleSide, body: 0.34, edge: 0.95 }));
+    vase.renderOrder = 3;
+    const tracery = new THREE.Mesh(turned(profile.map(([r, y]) => [r * 1.004 + 0.003, y] as const), 48), surface('#ffffff', { map: vaseTexture(), transparent: true, depthWrite: false, roughness: 0.3, metalness: 0.55 }));
+    tracery.renderOrder = 4;
+    const water = new THREE.Mesh(turned([[0, 0.08], [0.56, 0.08], [0.9, 0.42], [0.985, 0.8], [0.97, 0.98], [0, 1.0]], 32), glass('#8fe3e6', { body: 0.3, edge: 0.55 }));
+    water.renderOrder = 1;
+    this.root.add(vase, tracery, water);
+    const bubbleMat = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.85, depthWrite: false });
     for (let i = 0; i < 6; i++) {
-      const b = new THREE.Mesh(new THREE.SphereGeometry(0.06 + (i % 3) * 0.025, 8, 6), bubbleMat);
+      const b = new THREE.Mesh(new THREE.SphereGeometry(0.06 + (i % 3) * 0.025, 10, 7), bubbleMat);
       b.visible = false;
+      b.renderOrder = 2;
       b.userData.phase = i / 6;
       b.userData.x = Math.cos(i * 2.1) * 0.35;
       b.userData.z = Math.sin(i * 2.1) * 0.35;
@@ -407,69 +519,56 @@ export class DrinkProp {
       this.root.add(b);
     }
 
-    // Brass stem with its knobs, the hose port, the tray, the clay bowl and the coals.
-    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 3.1, 12), gold);
-    stem.position.y = 3.8;
-    addOutline(stem, 0.025);
-    const knob1 = new THREE.Mesh(new THREE.SphereGeometry(0.26, 14, 10), gold);
-    knob1.position.y = 2.55;
-    knob1.scale.y = 0.8;
-    addOutline(knob1, 0.025);
-    const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.08, 18), gold);
-    disc.position.y = 3.45;
-    const knob2 = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 8), gold);
-    knob2.position.y = 4.35;
-    addOutline(knob2, 0.025);
-    const port = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.45, 10), gold);
-    port.rotation.x = Math.PI / 2;
-    port.position.set(0, 3.05, 0.26);
-    this.hosePort.set(0, 3.05, 0.48);
-    const tray = new THREE.Mesh(new THREE.CylinderGeometry(0.66, 0.54, 0.07, 28), gold);
-    tray.position.y = 5.02;
-    addOutline(tray, 0.025);
-    const bowl = new THREE.Mesh(
-      lathe([
-        [0.1, 0],
-        [0.24, 0.05],
-        [0.36, 0.32],
-        [0.44, 0.55],
-        [0.46, 0.62],
-        [0, 0.62],
-      ]),
-      toon('#c8693f'),
+    // Brass: the foot, the stem with its knobs and rings, the hose port and the tray.
+    const brass = new Batch();
+    brass.add(turned([[0.5, 0], [0.78, 0], [0.82, 0.04], [0.76, 0.1], [0.66, 0.12]], 36));
+    brass.add(
+      turned(
+        [
+          [0.0, 2.24], [0.38, 2.24], [0.42, 2.3], [0.4, 2.38], [0.27, 2.44], [0.24, 2.52], [0.31, 2.62], [0.34, 2.74], [0.29, 2.88], [0.18, 2.96],
+          [0.2, 3.0], [0.2, 3.12], [0.13, 3.18], [0.13, 3.36], [0.3, 3.4], [0.34, 3.45], [0.3, 3.5], [0.13, 3.54], [0.12, 3.9], [0.17, 4.0],
+          [0.22, 4.14], [0.24, 4.3], [0.2, 4.46], [0.12, 4.56], [0.16, 4.62], [0.16, 4.68], [0.11, 4.74], [0.1, 4.92], [0.16, 5.0], [0.2, 5.02],
+          [0.58, 5.04], [0.7, 5.12], [0.72, 5.1], [0.6, 5.0], [0.2, 4.98],
+        ],
+        32,
+      ),
     );
-    bowl.position.y = 5.1;
-    addOutline(bowl, 0.025);
-    const foil = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 0.03, 20), toon('#d5dbe2'));
-    foil.position.y = 5.73;
-    this.root.add(stem, knob1, disc, knob2, port, tray, bowl, foil);
+    brass.add(tapered([[0, 3.06, 0.12], [0, 3.06, 0.3], [0, 3.05, 0.5]], (t) => 0.1 - 0.025 * t, 6, 12));
+    this.hosePort.set(0, 3.05, 0.48);
+    this.root.add(brass.mesh(metal(BRASS, { roughness: 0.28 })));
+
+    const bowl = new Batch();
+    bowl.add(turned([[0.12, 5.08], [0.26, 5.12], [0.24, 5.18], [0.36, 5.4], [0.45, 5.62], [0.47, 5.7], [0.44, 5.73], [0.4, 5.7]], 28), {}, '#b9582f');
+    bowl.add(new THREE.CylinderGeometry(0.44, 0.44, 0.03, 24), { at: [0, 5.72, 0] }, '#cfd6de');
+    this.root.add(bowl.mesh(surface('#ffffff', { roughness: 0.7 })));
     this.bowlTop.set(0, 5.95, 0);
     for (const [x, z, yaw] of [
       [-0.16, 0.06, 0.4],
       [0.15, 0.1, 1.1],
       [0.0, -0.17, 2.0],
     ] as const) {
-      const mat = new THREE.MeshBasicMaterial({ color: '#4a1a0e', toneMapped: false });
+      const mat = new THREE.MeshBasicMaterial({ color: '#4a1a0e' });
       this.coals.push(mat);
-      const coal = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.13, 0.2), mat);
-      coal.position.set(x, 5.82, z);
+      const coal = new THREE.Mesh(coalGeometry(), mat);
+      coal.position.set(x, 5.81, z);
       coal.rotation.y = yaw;
       this.root.add(coal);
     }
 
     // The mouthpiece (it travels to the smoker's lips); the hose follows it.
-    const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.085, 0.6, 10), gold);
-    tip.rotation.x = Math.PI / 2;
-    addOutline(tip, 0.02);
-    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.03, 6, 12), gold);
-    collar.position.z = -0.12;
-    this.lift.add(tip, collar);
+    const tip = new Batch();
+    const along = (geo: THREE.BufferGeometry) => geo.rotateX(Math.PI / 2);
+    tip.add(along(turned([[0.0, -0.32], [0.07, -0.32], [0.1, -0.28], [0.1, -0.2], [0.07, -0.16], [0.07, -0.08], [0.09, -0.04], [0.075, 0.02], [0.06, 0.2], [0.055, 0.3], [0, 0.31]], 16)));
+    this.lift.add(tip.mesh(metal(BRASS)));
     this.lip.set(0, 0, 0.32);
     // Tip angled up into the mouth, so the hose hangs down from it.
     this.tilt = -0.55;
-    const tex = stripes('#1f62b5', '#f3efe6', 3, true);
+    const tex = stripes('#1f4f9e', '#f0e6cf', 3, true);
     tex.repeat.set(26, 1);
-    this.hoseMat = toon('#ffffff', { map: tex });
+    this.hoseMat = surface('#ffffff', { map: tex, roughness: 0.8, fuzz: 0.4 });
+    const shade = contactShade(3.2, 3.2, 0.55);
+    shade.position.y = 0.02;
+    this.root.add(shade);
   }
 
   // ─────────────────────────────── motion ───────────────────────────────
@@ -548,8 +647,8 @@ export class DrinkProp {
     // Embers smoulder, and flare up while the smoker draws.
     const glow = Math.min(1, 0.3 + Math.sin(time * 2.3 + this.bowlTop.x) * 0.08 + this.draw * 0.75);
     for (const [i, m] of this.coals.entries()) {
-      // Red embers, turning orange-yellow on a draw (linear colour, not tone-mapped).
-      m.color.setRGB(0.75 + glow * 0.25, 0.06 + glow * glow * (0.5 + (i % 2) * 0.1), 0.01 + glow * glow * 0.06);
+      // Red embers, turning orange-yellow on a draw, bright enough to bloom.
+      m.color.setRGB(0.5 + glow * 2.6, 0.03 + glow * glow * (0.85 + (i % 2) * 0.2), 0.01 + glow * glow * 0.1);
     }
     for (const b of this.bubbles) {
       b.visible = this.draw > 0.15;
@@ -600,12 +699,11 @@ export class DrinkProp {
     const mats = new Set<THREE.Material>();
     this.root.traverse((o) => {
       if (!(o instanceof THREE.Mesh)) return;
-      if (o.name !== 'outline') o.geometry.dispose();
-      const m = o.material as THREE.Material;
-      if (!(m instanceof THREE.ShaderMaterial)) mats.add(m);
+      if (o.name !== 'shade') o.geometry.dispose();
+      mats.add(o.material as THREE.Material);
     });
     for (const m of mats) {
-      (m as THREE.MeshToonMaterial).map?.dispose();
+      if (!m.userData.shared) (m as THREE.MeshStandardMaterial).map?.dispose();
       m.dispose();
     }
   }

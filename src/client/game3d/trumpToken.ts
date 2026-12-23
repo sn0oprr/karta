@@ -1,63 +1,59 @@
 import * as THREE from 'three';
 import type { Suit } from '../../shared/cards';
+import { turned } from './batch';
 import { drawSuit } from './cardArt';
-import { canvasTexture, makeCanvas, toon } from './materials';
+import { BRASS, canvasTexture, contactShade, glazed, makeCanvas, metal } from './materials';
 
 const RADIUS = 0.5;
-const HEIGHT = 0.1;
-const INK = '#1d1b2e';
 
-/** The medallion's face: a gold rim, studs, and the suit on cream paper (same art as the cards). */
+/** The medallion's face: the suit on cream enamel inside a blue ring (same art as the cards). */
 function faceCanvas(suit: Suit): HTMLCanvasElement {
   const S = 256;
   const [c, ctx] = makeCanvas(S, S);
   const m = S / 2;
-  const ring = (r: number, fill: string | CanvasGradient, stroke?: string, width = 0) => {
+  const disc = (r: number, fill: string | CanvasGradient) => {
     ctx.beginPath();
     ctx.arc(m, m, r, 0, Math.PI * 2);
     ctx.fillStyle = fill;
     ctx.fill();
-    if (stroke) {
-      ctx.lineWidth = width;
-      ctx.strokeStyle = stroke;
-      ctx.stroke();
-    }
   };
-  const gold = ctx.createLinearGradient(0, 0, 0, S);
-  gold.addColorStop(0, '#FFE699');
-  gold.addColorStop(0.5, '#F6BE32');
-  gold.addColorStop(1, '#D08A12');
-  ring(m - 3, gold, INK, 6);
-  ctx.fillStyle = '#FFF3DC';
-  for (let i = 0; i < 16; i++) {
-    const a = (i / 16) * Math.PI * 2;
+  disc(m, '#1f4f9e');
+  for (let i = 0; i < 24; i++) {
+    const a = (i / 24) * Math.PI * 2;
     ctx.beginPath();
-    ctx.arc(m + Math.cos(a) * (m - 19), m + Math.sin(a) * (m - 19), 5, 0, Math.PI * 2);
+    ctx.arc(m + Math.cos(a) * (m - 13), m + Math.sin(a) * (m - 13), i % 2 ? 3 : 5, 0, Math.PI * 2);
+    ctx.fillStyle = i % 2 ? '#ffffff' : '#f0c767';
     ctx.fill();
   }
-  const paper = ctx.createRadialGradient(m, m * 0.8, 10, m, m, m - 34);
-  paper.addColorStop(0, '#FFFDF6');
-  paper.addColorStop(1, '#FBEBD0');
-  ring(m - 34, paper, INK, 5);
-  drawSuit(ctx, suit, m, m + 4, S * 0.46);
+  disc(m - 26, '#e2b04a');
+  const enamel = ctx.createRadialGradient(m, m * 0.8, 10, m, m, m - 30);
+  enamel.addColorStop(0, '#fffdf6');
+  enamel.addColorStop(1, '#f8e9cd');
+  disc(m - 31, enamel);
+  drawSuit(ctx, suit, m, m + 4, S * 0.5);
   return c;
 }
 
 /** The trump token: a gold medallion showing the trump suit, on the table in front of the taker. */
 export class TrumpToken {
   readonly root = new THREE.Group();
-  private readonly mesh: THREE.Mesh;
-  private readonly faces = new Map<Suit, THREE.MeshStandardMaterial>();
-  private readonly side: THREE.Material;
+  private readonly face: THREE.Mesh;
+  private readonly faces = new Map<Suit, THREE.MeshPhysicalMaterial>();
   suit: Suit | null = null;
 
   constructor() {
-    this.side = toon('#e9a92a');
-    this.mesh = new THREE.Mesh(new THREE.CylinderGeometry(RADIUS, RADIUS, HEIGHT, 48), [this.side, this.side, this.side]);
-    this.mesh.position.y = HEIGHT / 2 + 0.01;
-    this.mesh.castShadow = true;
-    this.mesh.receiveShadow = true;
-    this.root.add(this.mesh);
+    // A coin with a raised rim; the enamel lies inside it.
+    const coin = new THREE.Mesh(
+      turned([[0, 0], [RADIUS - 0.03, 0], [RADIUS, 0.025], [RADIUS, 0.09], [RADIUS - 0.025, 0.12], [RADIUS - 0.06, 0.115], [RADIUS - 0.075, 0.09], [0, 0.09]], 56),
+      metal(BRASS),
+    );
+    coin.castShadow = true;
+    this.face = new THREE.Mesh(new THREE.CircleGeometry(RADIUS - 0.07, 48).rotateX(-Math.PI / 2));
+    this.face.position.y = 0.094;
+    coin.receiveShadow = this.face.receiveShadow = true;
+    const shade = contactShade(1.35, 1.35, 0.4);
+    shade.position.y = 0.006;
+    this.root.add(shade, coin, this.face);
     this.root.visible = false;
   }
 
@@ -68,9 +64,9 @@ export class TrumpToken {
     if (!suit) return;
     let face = this.faces.get(suit);
     if (!face) {
-      face = new THREE.MeshStandardMaterial({ map: canvasTexture(faceCanvas(suit)), roughness: 0.5, metalness: 0.05 });
+      face = glazed('#ffffff', { map: canvasTexture(faceCanvas(suit)), roughness: 0.4 });
       this.faces.set(suit, face);
     }
-    (this.mesh.material as THREE.Material[])[1] = face;
+    this.face.material = face;
   }
 }

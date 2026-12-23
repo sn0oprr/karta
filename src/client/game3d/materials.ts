@@ -1,92 +1,122 @@
+/** Surfaces and textures shared by everything on the terrace. */
 import * as THREE from 'three';
 
-let gradientMap: THREE.DataTexture | null = null;
-
-/** Three-band ramp for cartoon (toon) shading. */
-export function toonGradient(): THREE.DataTexture {
-  if (gradientMap) return gradientMap;
-  const data = new Uint8Array([110, 110, 110, 255, 190, 190, 190, 255, 255, 255, 255, 255]);
-  gradientMap = new THREE.DataTexture(data, 3, 1, THREE.RGBAFormat);
-  gradientMap.minFilter = THREE.NearestFilter;
-  gradientMap.magFilter = THREE.NearestFilter;
-  gradientMap.generateMipmaps = false;
-  gradientMap.needsUpdate = true;
-  return gradientMap;
+export interface SurfaceOptions extends THREE.MeshStandardMaterialParameters {
+  /** Light that seeps past the edge of the shade, tinted: skin, petals, leaves. */
+  seep?: THREE.ColorRepresentation;
+  /** Fibres catching the light at grazing angles, as cloth and hair do. */
+  fuzz?: number;
+  /** A little sky along the upper edges, which parts a character from what is behind them. */
+  rim?: number;
 }
 
-export function toon(color: THREE.ColorRepresentation, opts: THREE.MeshToonMaterialParameters = {}): THREE.MeshToonMaterial {
-  return new THREE.MeshToonMaterial({ color, gradientMap: toonGradient(), ...opts });
+const LIT = 'vec3 irradiance = dotNL * directLight.color;';
+/** (Read when first used: three.js' shader chunks may still be patched while modules load.) */
+let seepingLights: string | null = null;
+
+function patchSurface(shader: THREE.WebGLProgramParametersWithUniforms, seep: THREE.Color, fuzz: number, rim: number) {
+  shader.uniforms.uSeep = { value: seep };
+  shader.uniforms.uFuzz = { value: fuzz };
+  shader.uniforms.uRim = { value: rim };
+  seepingLights ??= THREE.ShaderChunk.lights_physical_pars_fragment.replace(
+    LIT,
+    /* glsl */ `
+	${LIT}
+	float rawNL = dot( geometryNormal, directLight.direction );
+	float seepBand = smoothstep( -0.4, 0.12, rawNL ) * ( 1.0 - smoothstep( 0.12, 0.62, rawNL ) );
+	reflectedLight.directDiffuse += uSeep * seepBand * directLight.color * BRDF_Lambert( material.diffuseContribution );`,
+  );
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <common>', '#include <common>\nuniform vec3 uSeep;\nuniform float uFuzz;\nuniform float uRim;')
+    .replace('#include <lights_physical_pars_fragment>', seepingLights)
+    .replace(
+      '#include <opaque_fragment>',
+      /* glsl */ `
+	float edgeLight = pow( 1.0 - saturate( dot( normal, normalize( vViewPosition ) ) ), 3.0 );
+	float skyward = saturate( dot( normal, ( viewMatrix * vec4( 0.0, 1.0, 0.0, 0.0 ) ).xyz ) * 0.6 + 0.5 );
+	outgoingLight += edgeLight * ( totalDiffuse * uFuzz + vec3( 0.66, 0.82, 1.0 ) * uRim * skyward );
+	#include <opaque_fragment>`,
+    );
 }
 
-const outlineCache = new Map<string, THREE.ShaderMaterial>();
-
-/** Inverted-hull outline material: vertices pushed along normals, back faces only. */
-export function outlineMaterial(thickness = 0.03, color: THREE.ColorRepresentation = '#1d1b2e'): THREE.ShaderMaterial {
-  const key = `${thickness}|${new THREE.Color(color).getHexString()}`;
-  const cached = outlineCache.get(key);
-  if (cached) return cached;
-  const mat = new THREE.ShaderMaterial({
-    uniforms: {
-      thickness: { value: thickness },
-      color: { value: new THREE.Color(color) },
-      opacity: { value: 1 },
-    },
-    vertexShader: /* glsl */ `
-      uniform float thickness;
-      void main() {
-        vec3 p = position + normalize(normal) * thickness;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform vec3 color;
-      uniform float opacity;
-      void main() {
-        gl_FragColor = vec4(color, opacity);
-        #include <colorspace_fragment>
-      }
-    `,
-    side: THREE.BackSide,
-  });
-  outlineCache.set(key, mat);
+/** A softly shaded surface. Plain by default: matte, no metal. */
+export function surface(color: THREE.ColorRepresentation, opts: SurfaceOptions = {}): THREE.MeshStandardMaterial {
+  const { seep, fuzz = 0, rim = 0, ...rest } = opts;
+  const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.72, metalness: 0, ...rest });
+  if (seep !== undefined || fuzz || rim) {
+    const tint = seep === undefined ? new THREE.Color(0, 0, 0) : new THREE.Color(seep);
+    mat.onBeforeCompile = (shader) => patchSurface(shader, tint, fuzz, rim);
+    mat.customProgramCacheKey = () => 'karta-surface';
+  }
   return mat;
 }
 
-/** Adds an outline hull as a child of `mesh` (shares the geometry). */
-export function addOutline(mesh: THREE.Mesh, thickness = 0.03, color?: THREE.ColorRepresentation): THREE.Mesh {
-  const hull = new THREE.Mesh(mesh.geometry, outlineMaterial(thickness, color));
-  hull.name = 'outline';
-  hull.castShadow = false;
-  hull.receiveShadow = false;
-  hull.raycast = () => {};
-  mesh.add(hull);
-  return hull;
+/** Woven or knitted cloth. */
+export function cloth(color: THREE.ColorRepresentation, opts: SurfaceOptions = {}): THREE.MeshStandardMaterial {
+  return surface(color, { roughness: 0.86, fuzz: 0.55, rim: 0.16, ...opts });
 }
 
-/** Creates a mesh with toon material, shadows and an optional outline. */
-export function toonMesh(
-  geometry: THREE.BufferGeometry,
-  color: THREE.ColorRepresentation,
-  opts: { outline?: number; cast?: boolean; receive?: boolean; material?: THREE.MeshToonMaterialParameters } = {},
-): THREE.Mesh {
-  const mesh = new THREE.Mesh(geometry, toon(color, opts.material));
+/**
+ * Polished metal: it is what it reflects. The blue is taken out of its reflections, which would turn
+ * brass green under an open sky.
+ */
+export function metal(color: THREE.ColorRepresentation, opts: THREE.MeshStandardMaterialParameters = {}): THREE.MeshStandardMaterial {
+  const mat = new THREE.MeshStandardMaterial({ color, metalness: 0.84, roughness: 0.26, ...opts });
+  mat.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <lights_fragment_maps>',
+      /* glsl */ `
+	#include <lights_fragment_maps>
+	#if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )
+		radiance = mix( vec3( dot( radiance, vec3( 0.4, 0.5, 0.1 ) ) ) * vec3( 1.06, 1.0, 0.9 ), radiance, 0.22 );
+	#endif`,
+    );
+  };
+  mat.customProgramCacheKey = () => 'karta-metal';
+  return mat;
+}
+
+export const BRASS = '#d9a441';
+
+/** Lacquer, glazed ceramic, varnish: a clear coat over the colour. */
+export function glazed(color: THREE.ColorRepresentation, opts: THREE.MeshPhysicalMaterialParameters = {}): THREE.MeshPhysicalMaterial {
+  return new THREE.MeshPhysicalMaterial({ color, roughness: 0.5, metalness: 0, clearcoat: 0.9, clearcoatRoughness: 0.12, ...opts });
+}
+
+/**
+ * Thin tinted glass: see-through where you look straight at it, more solid and reflective along its
+ * edges. (Real refraction would draw the whole scene a second time.)
+ */
+export function glass(color: THREE.ColorRepresentation, opts: THREE.MeshStandardMaterialParameters & { body?: number; edge?: number } = {}): THREE.MeshStandardMaterial {
+  const { body = 0.22, edge = 0.85, ...rest } = opts;
+  const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.06, metalness: 0, transparent: true, depthWrite: false, envMapIntensity: 1.5, ...rest });
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uBody = { value: body };
+    shader.uniforms.uEdge = { value: edge };
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uBody;\nuniform float uEdge;')
+      .replace(
+        '#include <opaque_fragment>',
+        /* glsl */ `
+	float facing = abs( dot( normal, normalize( vViewPosition ) ) );
+	diffuseColor.a = opacity * mix( uEdge, uBody, smoothstep( 0.0, 0.75, facing ) );
+	diffuseColor.a = saturate( diffuseColor.a + max( totalSpecular.r, max( totalSpecular.g, totalSpecular.b ) ) );
+	#include <opaque_fragment>`,
+      );
+  };
+  mat.customProgramCacheKey = () => 'karta-glass';
+  return mat;
+}
+
+/** A mesh that casts and takes shadows. */
+export function solid(geometry: THREE.BufferGeometry, material: THREE.Material, opts: { cast?: boolean; receive?: boolean } = {}): THREE.Mesh {
+  const mesh = new THREE.Mesh(geometry, material);
   mesh.castShadow = opts.cast ?? true;
   mesh.receiveShadow = opts.receive ?? true;
-  if (opts.outline) addOutline(mesh, opts.outline);
   return mesh;
 }
 
-export function canvasTexture(canvas: HTMLCanvasElement, opts: { repeat?: [number, number]; anisotropy?: number } = {}): THREE.CanvasTexture {
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = opts.anisotropy ?? 8;
-  if (opts.repeat) {
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(opts.repeat[0], opts.repeat[1]);
-  }
-  return tex;
-}
+// ───────────────────────────── textures ─────────────────────────────
 
 export function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const c = document.createElement('canvas');
@@ -96,3 +126,204 @@ export function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRend
   if (!ctx) throw new Error('2D canvas unsupported');
   return [c, ctx];
 }
+
+export function canvasTexture(
+  canvas: HTMLCanvasElement,
+  opts: { repeat?: [number, number]; anisotropy?: number; data?: boolean } = {},
+): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = opts.data ? THREE.NoColorSpace : THREE.SRGBColorSpace;
+  tex.anisotropy = opts.anisotropy ?? 8;
+  if (opts.repeat) {
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(opts.repeat[0], opts.repeat[1]);
+  }
+  return tex;
+}
+
+/** A repeatable random sequence in 0…1, so the terrace looks the same on every visit. */
+export function sequence(seed: number): () => number {
+  let s = seed % 2147483647 || 1;
+  return () => {
+    s = (s * 16807) % 2147483647;
+    return s / 2147483647;
+  };
+}
+
+/** Smooth tileable noise (value noise, several octaves), 0…1, as a `size`² grid. */
+export function noiseField(size: number, cells: number, octaves: number, seed: number): Float32Array {
+  const out = new Float32Array(size * size);
+  let amp = 1;
+  let total = 0;
+  for (let o = 0; o < octaves; o++) {
+    const n = cells << o;
+    const rnd = sequence(seed + o * 101 + 1);
+    const grid = new Float32Array(n * n);
+    for (let i = 0; i < grid.length; i++) grid[i] = rnd();
+    const step = n / size;
+    for (let y = 0; y < size; y++) {
+      const fy = y * step;
+      const y0 = Math.floor(fy);
+      const ty = fy - y0;
+      const sy = ty * ty * (3 - 2 * ty);
+      const row0 = (y0 % n) * n;
+      const row1 = ((y0 + 1) % n) * n;
+      for (let x = 0; x < size; x++) {
+        const fx = x * step;
+        const x0 = Math.floor(fx);
+        const tx = fx - x0;
+        const sx = tx * tx * (3 - 2 * tx);
+        const x1 = (x0 + 1) % n;
+        const a = grid[row0 + x0]! * (1 - sx) + grid[row0 + x1]! * sx;
+        const b = grid[row1 + x0]! * (1 - sx) + grid[row1 + x1]! * sx;
+        out[y * size + x]! += (a * (1 - sy) + b * sy) * amp;
+      }
+    }
+    total += amp;
+    amp *= 0.5;
+  }
+  for (let i = 0; i < out.length; i++) out[i]! /= total;
+  return out;
+}
+
+/** Turns a height field (rows from the top, repeating at its edges) into a normal map. */
+export function normalMap(height: Float32Array, [w, h]: [number, number], strength: number, repeat: [number, number] = [1, 1]): THREE.DataTexture {
+  const data = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    const up = ((y + h - 1) % h) * w;
+    const down = ((y + 1) % h) * w;
+    // (Data textures start at the bottom row, canvases at the top one.)
+    const row = (h - 1 - y) * w;
+    for (let x = 0; x < w; x++) {
+      const l = height[y * w + ((x + w - 1) % w)]!;
+      const r = height[y * w + ((x + 1) % w)]!;
+      const dx = (l - r) * strength;
+      const dy = (height[down + x]! - height[up + x]!) * strength;
+      const k = 127.5 / Math.sqrt(dx * dx + dy * dy + 1);
+      const i = (row + x) * 4;
+      data[i] = dx * k + 127.5;
+      data[i + 1] = dy * k + 127.5;
+      data[i + 2] = k + 127.5;
+      data[i + 3] = 255;
+    }
+  }
+  const tex = new THREE.DataTexture(data, w, h, THREE.RGBAFormat);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeat[0], repeat[1]);
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** A drawing read as heights: black low, white high. */
+export function heightOf(canvas: HTMLCanvasElement): Float32Array {
+  const { width, height } = canvas;
+  const px = canvas.getContext('2d')!.getImageData(0, 0, width, height).data;
+  const out = new Float32Array(width * height);
+  for (let i = 0; i < out.length; i++) out[i] = px[i * 4]! / 255;
+  return out;
+}
+
+let weave: { map: Float32Array; size: number } | null = null;
+
+/** Normal map of a plain weave. */
+export function weaveNormal(repeat: [number, number], strength = 1.6): THREE.DataTexture {
+  if (!weave) {
+    const size = 64;
+    const threads = 8;
+    const map = new Float32Array(size * size);
+    const rough = noiseField(size, 8, 2, 5);
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const u = (x / size) * threads;
+        const v = (y / size) * threads;
+        const over = (Math.floor(u) + Math.floor(v)) % 2 === 0;
+        // Each thread bulges across its width and dives under its neighbours at both ends.
+        const across = Math.sin((over ? v % 1 : u % 1) * Math.PI);
+        const along = Math.sin((over ? u % 1 : v % 1) * Math.PI);
+        map[y * size + x] = Math.pow(across, 0.6) * (0.45 + 0.55 * along) + rough[y * size + x]! * 0.35;
+      }
+    }
+    weave = { map, size };
+  }
+  return normalMap(weave.map, [weave.size, weave.size], strength, repeat);
+}
+
+let blob: THREE.CanvasTexture | null = null;
+
+/**
+ * The dark, soft patch under something standing on a surface. Cheap enough for every device, it
+ * grounds objects whose real shadow falls away from them. Lay it flat (it faces +Y).
+ */
+export function contactShade(width: number, depth = width, strength = 0.5): THREE.Mesh {
+  if (!blob) {
+    const [c, ctx] = makeCanvas(128, 128);
+    const g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+    // (Eased, so neither the middle nor the rim shows as a ring.)
+    for (let i = 0; i <= 12; i++) {
+      const t = i / 12;
+      const a = Math.pow(1 - t, 1.6) * (1 - 0.25 * Math.pow(1 - t, 3));
+      g.addColorStop(t, `rgba(255,255,255,${a.toFixed(3)})`);
+    }
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 128, 128);
+    blob = canvasTexture(c, { data: true });
+  }
+  const mat = new THREE.MeshBasicMaterial({ color: '#1c0f14', map: blob, transparent: true, opacity: strength, depthWrite: false });
+  mat.polygonOffset = true;
+  mat.polygonOffsetFactor = -2;
+  mat.polygonOffsetUnits = -2;
+  // (Its picture and shape are shared: whoever clears an object away leaves them be.)
+  mat.userData.shared = true;
+  const m = new THREE.Mesh(flatPlane, mat);
+  m.name = 'shade';
+  m.scale.set(width, 1, depth);
+  m.renderOrder = -1;
+  m.raycast = () => {};
+  return m;
+}
+
+const flatPlane = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+
+/** Gives every vertex one colour (for merging parts that share a material). */
+export function tinted(geo: THREE.BufferGeometry, color: THREE.ColorRepresentation): THREE.BufferGeometry {
+  const c = new THREE.Color(color);
+  const n = geo.attributes.position!.count;
+  const arr = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) arr.set([c.r, c.g, c.b], i * 3);
+  geo.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+  return geo;
+}
+
+export function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+// TEMP-SHIM (removed once every module is converted)
+export function toon(color: THREE.ColorRepresentation, opts: THREE.MeshStandardMaterialParameters = {}): THREE.MeshStandardMaterial {
+  return surface(color, opts);
+}
+export function addOutline(_mesh: THREE.Mesh, _thickness = 0.03, _color?: THREE.ColorRepresentation): THREE.Mesh {
+  return new THREE.Mesh();
+}
+export function outlineMaterial(_t = 0.03, _c: THREE.ColorRepresentation = '#000'): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({ visible: false });
+}
+export function toonMesh(
+  geometry: THREE.BufferGeometry,
+  color: THREE.ColorRepresentation,
+  opts: { outline?: number; cast?: boolean; receive?: boolean; material?: THREE.MeshStandardMaterialParameters } = {},
+): THREE.Mesh {
+  return solid(geometry, surface(color, opts.material), opts);
+}
+// END-TEMP-SHIM

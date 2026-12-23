@@ -1,6 +1,8 @@
+/** The card table: a varnished walnut frame with a brass line let into it, around an embroidered green felt. */
 import * as THREE from 'three';
+import { Batch, tapered, turned } from './batch';
 import { FLOOR_Y } from './environment';
-import { addOutline, canvasTexture, makeCanvas, outlineMaterial, toon, toonMesh } from './materials';
+import { BRASS, canvasTexture, cloth, glazed, makeCanvas, metal, noiseField, normalMap, sequence, surface } from './materials';
 
 /** Half the side of the green felt (the playing surface), as seen inside the frame. */
 export const FELT_HALF = 5.0;
@@ -10,10 +12,8 @@ export const FRAME_HALF = 5.6;
 export const FRAME_MID = (FELT_HALF + FRAME_HALF) / 2;
 /** Height of the frame's top above the felt. */
 export const FRAME_TOP = 0.22;
-/** The frame's boards: thickness below their rounded top edges, bevel, and outer corner rounding. */
-const BOARD_DEPTH = 0.45;
-const BEVEL = 0.1;
-const CORNER_R = 0.5;
+/** Where the frame's round corners turn: the outermost edge has the widest radius, the inner ones none. */
+const CORNER = 0.1;
 
 /** Distance from the table centre to the playing surface's edge straight in front of a seat. */
 export const TABLE_EXTENT = FELT_HALF;
@@ -39,63 +39,62 @@ export function tableEdgePoints(count = 32): THREE.Vector3[] {
 
 // ───────────────────────────── textures ─────────────────────────────
 
-/** Seeded noise so the table looks the same for everyone. */
-function rng(seed: number) {
-  return () => {
-    seed = (seed * 16807) % 2147483647;
-    return seed / 2147483647;
+/** World units covered by one repeat of the wood, along the grain and across it. */
+const GRAIN: [along: number, across: number] = [8, 2];
+
+let walnutMaps: { map: THREE.Texture; normalMap: THREE.Texture; roughnessMap: THREE.Texture } | null = null;
+
+/** Walnut, seen as sawn: long bands of early and late wood, with fine pores along the grain. */
+function walnutTextures() {
+  if (walnutMaps) return walnutMaps;
+  const W = 1024;
+  const H = 512;
+  const F = 256;
+  const drift = noiseField(F, 2, 3, 21);
+  const fibre = noiseField(F, 16, 2, 77);
+  const sample = (f: Float32Array, x: number, y: number) => {
+    const x0 = Math.floor(x);
+    const t = x - x0;
+    const row = (Math.floor(y) & (F - 1)) * F;
+    return f[row + (x0 & (F - 1))]! * (1 - t) + f[row + ((x0 + 1) & (F - 1))]! * t;
   };
+  const [c, ctx] = makeCanvas(W, H);
+  const [rc, rx] = makeCanvas(W, H);
+  const img = ctx.createImageData(W, H);
+  const gloss = rx.createImageData(W, H);
+  const height = new Float32Array(W * H);
+  const light = [156, 98, 56];
+  const mid = [116, 66, 36];
+  const dark = [62, 32, 19];
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const bend = sample(drift, x / 4, y / 2) * 2.6 + sample(drift, x / 2 + 90, y / 2 + 40) * 0.5;
+      const band = (((y / H) * 5 + bend) % 1 + 1) % 1;
+      // Each year's growth darkens slowly and ends abruptly.
+      const late = Math.pow(band, 2.6) * (1 - Math.max(0, band - 0.94) / 0.06);
+      const pore = sample(fibre, x / 4, y * 6);
+      const pore2 = sample(fibre, x / 2 + 31, y * 11 + 7);
+      const k = Math.min(1, Math.max(0, late * 0.72 + (pore - 0.5) * 0.7 + (pore2 - 0.5) * 0.45 + 0.22));
+      const i = (y * W + x) * 4;
+      for (let ch = 0; ch < 3; ch++) img.data[i + ch] = k < 0.5 ? light[ch]! + (mid[ch]! - light[ch]!) * k * 2 : mid[ch]! + (dark[ch]! - mid[ch]!) * (k - 0.5) * 2;
+      img.data[i + 3] = 255;
+      gloss.data[i + 1] = 84 + k * 70;
+      gloss.data[i + 3] = 255;
+      height[y * W + x] = -Math.max(0, pore2 - 0.55) * 1.4 - late * 0.12;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  rx.putImageData(gloss, 0, 0);
+  walnutMaps = {
+    map: canvasTexture(c, { repeat: [1, 1] }),
+    normalMap: normalMap(height, [W, H], 1.1),
+    roughnessMap: canvasTexture(rc, { repeat: [1, 1], data: true }),
+  };
+  return walnutMaps;
 }
 
-/** Warm cartoon wood: a few wavy grain lines and the odd knot. Tiles in both directions. */
-function woodTexture(): THREE.CanvasTexture {
-  const S = 512;
-  const [c, ctx] = makeCanvas(S, S);
-  ctx.fillStyle = '#a7683c';
-  ctx.fillRect(0, 0, S, S);
-  const rnd = rng(29);
-  const waves = (y0: number, amp: number, k1: number, k2: number, ph: number) => (x: number) =>
-    y0 + Math.sin((x / S) * Math.PI * 2 * k1 + ph) * amp + Math.sin((x / S) * Math.PI * 2 * k2 + ph * 2.3) * amp * 0.4;
-  const stroke = (f: (x: number) => number, color: string, width: number) => {
-    ctx.strokeStyle = color;
-    ctx.lineWidth = width;
-    ctx.lineCap = 'round';
-    // Drawn three times, one texture height apart, so the grain tiles vertically.
-    for (const dy of [-S, 0, S]) {
-      ctx.beginPath();
-      for (let x = 0; x <= S; x += 8) {
-        if (x === 0) ctx.moveTo(x, f(x) + dy);
-        else ctx.lineTo(x, f(x) + dy);
-      }
-      ctx.stroke();
-    }
-  };
-  // Broad lighter streaks first, then the darker grain lines on top.
-  for (let i = 0; i < 6; i++) {
-    stroke(waves((i + rnd()) * (S / 6), 6 + rnd() * 8, 1, 3, rnd() * 6), 'rgba(196, 132, 80, 0.45)', 14 + rnd() * 12);
-  }
-  for (let i = 0; i < 16; i++) {
-    const dark = i % 3 === 0;
-    stroke(
-      waves((i + rnd() * 0.6) * (S / 16), 3 + rnd() * 7, 1 + Math.floor(rnd() * 2), 2 + Math.floor(rnd() * 3), rnd() * 6),
-      dark ? 'rgba(96, 50, 24, 0.85)' : 'rgba(122, 68, 34, 0.6)',
-      dark ? 4.5 : 2.5,
-    );
-  }
-  // Knots.
-  for (const [x, y] of [
-    [140, 120],
-    [390, 330],
-  ] as const) {
-    for (let r = 3; r >= 0; r--) {
-      ctx.beginPath();
-      ctx.ellipse(x, y, 7 + r * 7, 3 + r * 3, 0, 0, Math.PI * 2);
-      ctx.strokeStyle = r === 0 ? 'rgba(90, 46, 22, 0.9)' : 'rgba(110, 60, 30, 0.45)';
-      ctx.lineWidth = r === 0 ? 5 : 2;
-      ctx.stroke();
-    }
-  }
-  return canvasTexture(c, { repeat: [1 / 11.5, 0.3] });
+function walnut(): THREE.MeshPhysicalMaterial {
+  return glazed('#ffffff', { ...walnutTextures(), vertexColors: true, roughness: 1, clearcoat: 0.55, clearcoatRoughness: 0.22, normalScale: new THREE.Vector2(0.5, 0.5) });
 }
 
 /** Path of a card suit pip of `size` centred on the origin, pointing up (−y). */
@@ -144,320 +143,467 @@ function pipPath(ctx: CanvasRenderingContext2D, suit: 'hearts' | 'diamonds' | 'c
   }
 }
 
+/** An eight-pointed star outline (the khatem of Tunisian tiles), `r` to its points. */
+function starPath(ctx: CanvasRenderingContext2D, r: number, inner = 0.765) {
+  ctx.beginPath();
+  for (let i = 0; i < 16; i++) {
+    const a = (i * Math.PI) / 8;
+    const d = i % 2 ? r * inner : r;
+    ctx.lineTo(Math.cos(a) * d, Math.sin(a) * d);
+  }
+  ctx.closePath();
+}
+
 /**
- * The green "tapis": soft felt with a cream border line, a suit pip in each corner and a faint
- * star in the middle. `half` is the half-size of the plane it covers (a little under the frame).
+ * The green "tapis": brushed wool with an embroidered border and a star pressed into the middle.
+ * `half` is the half-size of the plane it covers (a little under the frame). One quarter is drawn;
+ * mirroring makes the rest.
  */
 function feltTexture(half: number): THREE.CanvasTexture {
   const S = 1024;
   const [c, ctx] = makeCanvas(S, S);
-  const px = S / (2 * half);
-  // Work in table units, centred on the table.
-  ctx.translate(S / 2, S / 2);
-  ctx.scale(px, px);
-
-  const grad = ctx.createRadialGradient(0, 0, 0.4, 0, 0, half * 1.35);
-  grad.addColorStop(0, '#36a865');
-  grad.addColorStop(0.6, '#2b9456');
-  grad.addColorStop(1, '#1f7843');
+  const px = S / half;
+  // Work in table units: the table's centre is the canvas's top right corner.
+  const table = () => ctx.setTransform(-px, 0, 0, px, S, 0);
+  table();
+  const grad = ctx.createRadialGradient(0, 0, 0.4, 0, 0, half * 1.36);
+  grad.addColorStop(0, '#2f8f5c');
+  grad.addColorStop(0.55, '#227a4b');
+  grad.addColorStop(1, '#155a36');
   ctx.fillStyle = grad;
-  ctx.fillRect(-half, -half, half * 2, half * 2);
+  ctx.fillRect(0, 0, half, half);
 
-  // Faint khatem (eight-pointed star) and a ring in the middle; the cards cover most of it.
-  ctx.strokeStyle = 'rgba(255, 246, 220, 0.09)';
-  ctx.lineWidth = 0.07;
-  for (let i = 0; i < 2; i++) {
-    ctx.save();
-    ctx.rotate((i * Math.PI) / 4);
-    ctx.strokeRect(-1.55, -1.55, 3.1, 3.1);
-    ctx.restore();
-  }
-  ctx.beginPath();
-  ctx.arc(0, 0, 2.55, 0, Math.PI * 2);
-  ctx.stroke();
-
-  // Border: a cream line inset from the frame with notched corners, a fine gold one inside it.
-  const F = FELT_HALF;
-  const notchedRect = (inset: number, notch: number) => {
-    const e = F - inset;
+  // The star in the middle, tone on tone: the cards cover most of it.
+  ctx.lineJoin = 'round';
+  for (const [r, w, a] of [[3.05, 0.03, 0.1], [2.94, 0.07, 0.09]] as const) {
+    ctx.strokeStyle = `rgba(255, 246, 214, ${a})`;
+    ctx.lineWidth = w;
     ctx.beginPath();
-    ctx.moveTo(-e + notch, -e);
-    ctx.lineTo(e - notch, -e);
-    ctx.arc(e, -e, notch, Math.PI, Math.PI / 2, true);
-    ctx.lineTo(e, e - notch);
-    ctx.arc(e, e, notch, -Math.PI / 2, Math.PI, true);
-    ctx.lineTo(-e + notch, e);
-    ctx.arc(-e, e, notch, 0, -Math.PI / 2, true);
-    ctx.lineTo(-e, -e + notch);
-    ctx.arc(-e, -e, notch, Math.PI / 2, 0, true);
-    ctx.closePath();
-  };
-  notchedRect(0.36, 0.78);
-  ctx.strokeStyle = 'rgba(255, 240, 205, 0.78)';
-  ctx.lineWidth = 0.065;
-  ctx.stroke();
-  notchedRect(0.5, 0.92);
-  ctx.strokeStyle = 'rgba(244, 202, 104, 0.5)';
-  ctx.lineWidth = 0.03;
-  ctx.stroke();
-
-  // A suit pip in each corner notch, upright for the near seat (where the camera always is).
-  const suits = ['hearts', 'clubs', 'diamonds', 'spades'] as const;
-  const corners = [
-    [-1, -1],
-    [1, -1],
-    [1, 1],
-    [-1, 1],
-  ] as const;
-  corners.forEach(([sx, sz], i) => {
-    const suit = suits[i]!;
-    const red = suit === 'hearts' || suit === 'diamonds';
-    const d = F - 0.58;
-    ctx.save();
-    ctx.translate(sx * d, sz * d);
-    pipPath(ctx, suit, 0.46);
-    // Cream outline behind the fill, so overlapping lobes don't show seams.
-    ctx.lineWidth = 0.07;
-    ctx.lineJoin = 'round';
-    ctx.strokeStyle = 'rgba(255, 240, 205, 0.9)';
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
     ctx.stroke();
-    ctx.fillStyle = red ? '#e0483f' : '#16402a';
+  }
+  ctx.fillStyle = 'rgba(8, 44, 25, 0.2)';
+  starPath(ctx, 2.8);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255, 246, 214, 0.13)';
+  ctx.lineWidth = 0.05;
+  ctx.stroke();
+  for (let i = 0; i < 8; i++) {
+    ctx.save();
+    ctx.rotate((i * Math.PI) / 4 + Math.PI / 8);
+    ctx.beginPath();
+    ctx.moveTo(0.5, 0);
+    ctx.quadraticCurveTo(1.2, 0.52, 1.95, 0);
+    ctx.quadraticCurveTo(1.2, -0.52, 0.5, 0);
+    ctx.fillStyle = 'rgba(255, 246, 214, 0.055)';
     ctx.fill();
     ctx.restore();
-  });
+  }
 
+  // Border: two gold lines with notched corners, and a chain of small stars stitched between them.
+  const F = FELT_HALF;
+  const notched = (inset: number, notch: number) => {
+    const e = F - inset;
+    ctx.beginPath();
+    ctx.moveTo(-0.1, e);
+    ctx.lineTo(e - notch, e);
+    ctx.arc(e, e, notch, Math.PI, -Math.PI / 2, false);
+    ctx.lineTo(e, -0.1);
+  };
+  const thread = (width: number, color: string) => {
+    ctx.save();
+    ctx.shadowColor = 'rgba(4, 30, 15, 0.7)';
+    ctx.shadowBlur = 5;
+    ctx.shadowOffsetY = 2;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.stroke();
+    ctx.restore();
+    // The twist of the thread.
+    ctx.save();
+    ctx.setLineDash([0.035, 0.03]);
+    ctx.strokeStyle = 'rgba(255, 246, 214, 0.55)';
+    ctx.lineWidth = width * 0.45;
+    ctx.stroke();
+    ctx.restore();
+  };
+  notched(0.26, 0.86);
+  thread(0.05, '#d9ac55');
+  notched(0.62, 0.86);
+  thread(0.028, '#cfa04a');
+  const e = F - 0.44;
+  const n = 9;
+  const reach = e - 0.98;
+  for (let i = 0; i <= n; i++) {
+    const t = (reach * i) / n;
+    for (const [x, z] of [[t, e], [e, t]] as const) {
+      ctx.save();
+      ctx.translate(x, z);
+      starPath(ctx, i % 2 ? 0.055 : 0.098, 0.6);
+      ctx.fillStyle = i % 2 ? '#f1e3bd' : '#e2b863';
+      ctx.shadowColor = 'rgba(4, 30, 15, 0.7)';
+      ctx.shadowBlur = 4;
+      ctx.shadowOffsetY = 1.5;
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  // The nap: brushed patches, then the grain of the wool.
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  // Felt noise.
   const img = ctx.getImageData(0, 0, S, S);
-  const rnd = rng(3);
-  for (let i = 0; i < img.data.length; i += 4) {
-    const n = (rnd() - 0.5) * 12;
-    img.data[i] = Math.max(0, Math.min(255, img.data[i]! + n));
-    img.data[i + 1] = Math.max(0, Math.min(255, img.data[i + 1]! + n));
-    img.data[i + 2] = Math.max(0, Math.min(255, img.data[i + 2]! + n));
+  const nap = noiseField(256, 3, 4, 14);
+  const rnd = sequence(3);
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      const i = (y * S + x) * 4;
+      const k = 1 + (nap[(y >> 2) * 256 + (x >> 2)]! - 0.5) * 0.2 + (rnd() - 0.5) * 0.13;
+      img.data[i]! *= k;
+      img.data[i + 1]! *= k;
+      img.data[i + 2]! *= k;
+    }
   }
   ctx.putImageData(img, 0, 0);
 
-  // Soft shadow along the frame's inner edge.
-  ctx.translate(S / 2, S / 2);
-  ctx.scale(px, px);
-  for (let side = 0; side < 4; side++) {
-    ctx.save();
-    ctx.rotate((side * Math.PI) / 2);
-    const g = ctx.createLinearGradient(0, F, 0, F - 0.32);
-    g.addColorStop(0, 'rgba(10, 40, 22, 0.45)');
-    g.addColorStop(1, 'rgba(10, 40, 22, 0)');
+  // Shade along the frame's inner edge.
+  table();
+  for (const turn of [0, 1]) {
+    const g = turn ? ctx.createLinearGradient(F, 0, F - 0.42, 0) : ctx.createLinearGradient(0, F, 0, F - 0.42);
+    g.addColorStop(0, 'rgba(5, 26, 14, 0.62)');
+    g.addColorStop(0.35, 'rgba(5, 26, 14, 0.24)');
+    g.addColorStop(1, 'rgba(5, 26, 14, 0)');
     ctx.fillStyle = g;
-    ctx.fillRect(-half, F - 0.32, half * 2, half);
-    ctx.restore();
+    ctx.fillRect(0, 0, half, half);
   }
-  return canvasTexture(c, { anisotropy: 8 });
+  const tex = canvasTexture(c, { repeat: [2, 2], anisotropy: 16 });
+  tex.wrapS = tex.wrapT = THREE.MirroredRepeatWrapping;
+  return tex;
 }
 
-// ───────────────────────────── meshes ─────────────────────────────
-
-/** The geometry with its vertices welded and normals smoothed, for an unbroken outline on hard edges. */
-function smoothed(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
-  const pos = geometry.getAttribute('position');
-  const src = geometry.index ? [...geometry.index.array] : [...Array(pos.count).keys()];
-  const welded = new Map<string, number>();
-  const verts: number[] = [];
-  const index = src.map((i) => {
-    const x = pos.getX(i);
-    const y = pos.getY(i);
-    const z = pos.getZ(i);
-    const key = `${Math.round(x * 1000)},${Math.round(y * 1000)},${Math.round(z * 1000)}`;
-    let j = welded.get(key);
-    if (j === undefined) {
-      j = verts.length / 3;
-      welded.set(key, j);
-      verts.push(x, y, z);
+/** The four suits in satin stitch, edged with gold cord. */
+function suitBadges(): THREE.CanvasTexture {
+  const S = 512;
+  const [c, ctx] = makeCanvas(S, S);
+  const suits = ['hearts', 'clubs', 'diamonds', 'spades'] as const;
+  suits.forEach((suit, i) => {
+    const red = suit === 'hearts' || suit === 'diamonds';
+    ctx.save();
+    ctx.translate((i % 2) * 256 + 128, Math.floor(i / 2) * 256 + 128);
+    pipPath(ctx, suit, 168);
+    ctx.lineJoin = 'round';
+    ctx.save();
+    ctx.shadowColor = 'rgba(4, 30, 15, 0.75)';
+    ctx.shadowBlur = 12;
+    ctx.shadowOffsetY = 5;
+    ctx.lineWidth = 22;
+    ctx.strokeStyle = '#d9ac55';
+    ctx.stroke();
+    ctx.restore();
+    ctx.setLineDash([7, 5]);
+    ctx.lineWidth = 9;
+    ctx.strokeStyle = '#f7e3b0';
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = red ? '#c22f33' : '#14302a';
+    ctx.fill();
+    ctx.clip();
+    for (let k = -150; k < 150; k += 4) {
+      ctx.strokeStyle = k % 8 ? 'rgba(255,255,255,0.13)' : 'rgba(0,0,0,0.16)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(k - 60, 110);
+      ctx.lineTo(k + 60, -110);
+      ctx.stroke();
     }
-    return j;
+    ctx.restore();
+  });
+  return canvasTexture(c);
+}
+
+/** Bone, brass and ebony let into the table's apron: a strip of stars to repeat. */
+function marquetry(): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(256, 64);
+  ctx.fillStyle = '#2b1710';
+  ctx.fillRect(0, 0, 256, 64);
+  ctx.fillStyle = '#d8b06a';
+  ctx.fillRect(0, 0, 256, 4);
+  ctx.fillRect(0, 60, 256, 4);
+  ctx.fillStyle = '#efe3c8';
+  ctx.fillRect(0, 7, 256, 3);
+  ctx.fillRect(0, 54, 256, 3);
+  for (let i = 0; i < 4; i++) {
+    ctx.save();
+    ctx.translate(i * 64 + 32, 32);
+    starPath(ctx, 20, 0.6);
+    ctx.fillStyle = i % 2 ? '#efe3c8' : '#d8b06a';
+    ctx.fill();
+    starPath(ctx, 10, 0.6);
+    ctx.fillStyle = i % 2 ? '#1f6b56' : '#8c2f2a';
+    ctx.fill();
+    ctx.restore();
+    for (const m of [-1, 1]) {
+      ctx.fillStyle = m > 0 ? '#a8683a' : '#efe3c8';
+      ctx.beginPath();
+      ctx.moveTo(i * 64, 32);
+      ctx.lineTo(i * 64 + 9, 32 + m * 17);
+      ctx.lineTo(i * 64 - 9, 32 + m * 17);
+      ctx.fill();
+      if (i === 0) {
+        ctx.beginPath();
+        ctx.moveTo(256, 32);
+        ctx.lineTo(265, 32 + m * 17);
+        ctx.lineTo(247, 32 + m * 17);
+        ctx.fill();
+      }
+    }
+  }
+  return canvasTexture(c, { repeat: [11, 1] });
+}
+
+// ───────────────────────────── shapes ─────────────────────────────
+
+/**
+ * A moulding around the table. `profile` is its cross-section, [distance outwards from `half`, height],
+ * from the inside over the top to the outside. Mitred: each side's grain runs along it.
+ */
+function moulding(half: number, profile: readonly (readonly [number, number])[], side: number): THREE.BufferGeometry {
+  const ARC = 7;
+  const cols: { edge: number; sin: number; cos: number }[] = [];
+  for (const edge of [-1, 1]) {
+    for (let i = 0; i <= ARC; i++) {
+      const a = (((edge < 0 ? ARC - i : i) / ARC) * Math.PI) / 4;
+      cols.push({ edge, sin: Math.sin(a) * edge, cos: Math.cos(a) });
+    }
+  }
+  // Normals of the cross-section, longer stretches weighing more (as in a lathe).
+  const steps = profile.slice(1).map(([d, y], i) => [-(y - profile[i]![1]), d - profile[i]![0]] as const);
+  const pos: number[] = [];
+  const nor: number[] = [];
+  const uv: number[] = [];
+  const idx: number[] = [];
+  let along = 0;
+  profile.forEach(([d, y], j) => {
+    if (j) along += Math.hypot(d - profile[j - 1]![0], y - profile[j - 1]![1]);
+    const s0 = steps[Math.max(0, j - 1)]!;
+    const s1 = steps[Math.min(steps.length - 1, j)]!;
+    const nd = s0[0] + s1[0];
+    const ny = s0[1] + s1[1];
+    const nl = Math.hypot(nd, ny);
+    const r = Math.max(0, d - CORNER);
+    const flat = half + Math.min(d, CORNER);
+    for (const { edge, sin, cos } of cols) {
+      const x = edge * flat + sin * r;
+      const z = d > CORNER ? half + CORNER + cos * r : half + d;
+      pos.push(x, y, z);
+      const round = d > CORNER;
+      nor.push(((round ? sin : 0) * nd) / nl, ny / nl, ((round ? cos : 1) * nd) / nl);
+      uv.push(x / GRAIN[0] + side * 0.37, (along + side * 0.61) / GRAIN[1]);
+    }
+    if (!j) return;
+    const n = cols.length;
+    for (let i = 0; i < n - 1; i++) {
+      const a = (j - 1) * n + i;
+      const b = j * n + i;
+      idx.push(a, b, a + 1, a + 1, b, b + 1);
+    }
   });
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
-  geo.setIndex(index);
-  geo.computeVertexNormals();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx);
   return geo;
 }
 
-/** Ink outline hull that stays closed around boxy shapes (see `smoothed`). */
-function addInk(mesh: THREE.Mesh, thickness: number, hullGeometry = smoothed(mesh.geometry)): THREE.Mesh {
-  const hull = new THREE.Mesh(hullGeometry, outlineMaterial(thickness));
-  hull.name = 'outline';
-  hull.raycast = () => {};
-  mesh.add(hull);
-  return hull;
+/** Turned wood has its grain along its length. */
+function alongGrain(geo: THREE.LatheGeometry, seed: number): THREE.BufferGeometry {
+  const p = geo.attributes.position!;
+  const uv = geo.attributes.uv!;
+  for (let i = 0; i < p.count; i++) uv.setXY(i, p.getY(i) / GRAIN[0] + seed * 0.29, (uv.getX(i) * 0.9) / GRAIN[1] + seed * 0.41);
+  return geo;
 }
 
-/**
- * One side of the frame: a board mitred at 45° into the corners (each corner's rounding shared with
- * the neighbouring board). Built for the near side (+z); the caller turns it to the others.
- */
-function frameBoard(): THREE.ExtrudeGeometry {
-  // The bevel grows the shape outwards and into the hole, so the outline is drawn inside by it.
-  const outer = FRAME_HALF - BEVEL;
-  const inner = FELT_HALF + BEVEL;
-  const r = CORNER_R;
-  const shape = new THREE.Shape();
-  shape.moveTo(-inner, -inner);
-  shape.absarc(-outer + r, -outer + r, r, (Math.PI * 5) / 4, (Math.PI * 3) / 2, false);
-  shape.absarc(outer - r, -outer + r, r, (Math.PI * 3) / 2, (Math.PI * 7) / 4, false);
-  shape.lineTo(inner, -inner);
-  shape.closePath();
-  return new THREE.ExtrudeGeometry(shape, {
-    depth: BOARD_DEPTH,
-    bevelEnabled: true,
-    bevelThickness: BEVEL,
-    bevelSize: BEVEL,
-    bevelSegments: 3,
-    curveSegments: 10,
-  });
+const FRAME_PROFILE = [
+  [0, -0.08],
+  [0, 0.1],
+  [0.02, 0.165],
+  [0.07, 0.205],
+  [0.14, FRAME_TOP],
+  [0.42, FRAME_TOP],
+  [0.5, 0.205],
+  [0.565, 0.155],
+  [0.6, 0.07],
+  [0.6, -0.06],
+  [0.575, -0.13],
+  [0.52, -0.16],
+  [0.52, -0.2],
+  [0.555, -0.225],
+  [0.565, -0.28],
+  [0.535, -0.34],
+  [0.44, -0.4],
+  [0.3, -0.42],
+] as const;
+
+const APRON_PROFILE = [
+  [0, -0.38],
+  [0, -1.0],
+  [0.035, -1.02],
+  [0.055, -1.07],
+  [0.03, -1.12],
+  [-0.05, -1.14],
+  [-0.4, -1.14],
+] as const;
+
+const LEG_PROFILE = [
+  [0.2, 0.34],
+  [0.27, 0.42],
+  [0.28, 0.5],
+  [0.2, 0.6],
+  [0.17, 0.74],
+  [0.21, 1.5],
+  [0.3, 2.45],
+  [0.33, 2.85],
+  [0.3, 3.1],
+  [0.2, 3.32],
+  [0.21, 3.38],
+  [0.32, 3.46],
+  [0.33, 3.56],
+  [0.21, 3.66],
+  [0.24, 3.72],
+  [0.38, 3.86],
+  [0.42, 3.98],
+  [0.42, 4.1],
+] as const;
+
+/** A pear-bellied teapot of beaten brass, about 1.7 tall. */
+function teapot(b: Batch) {
+  const body = turned(
+    [[0, 0], [0.42, 0], [0.46, 0.05], [0.4, 0.12], [0.56, 0.24], [0.72, 0.46], [0.74, 0.62], [0.62, 0.86], [0.44, 1.04], [0.36, 1.14], [0.42, 1.18], [0.43, 1.22], [0.34, 1.27], [0.24, 1.4], [0.13, 1.5], [0.07, 1.54], [0.11, 1.6], [0.1, 1.67], [0, 1.71]],
+    40,
+  );
+  // Flutes round the belly.
+  const p = body.attributes.position!;
+  for (let i = 0; i < p.count; i++) {
+    const y = p.getY(i);
+    if (y < 0.2 || y > 1.0) continue;
+    const a = Math.atan2(p.getX(i), p.getZ(i));
+    const k = 1 + 0.028 * Math.cos(a * 20) * Math.sin(((y - 0.2) / 0.8) * Math.PI);
+    p.setX(i, p.getX(i) * k);
+    p.setZ(i, p.getZ(i) * k);
+  }
+  body.computeVertexNormals();
+  b.add(body);
+  b.add(tapered([[0.62, 0.42, 0], [0.88, 0.5, 0], [1.02, 0.78, 0], [1.1, 1.06, 0], [1.26, 1.16, 0]], (t) => 0.13 - 0.075 * t, 18, 10));
+  b.add(tapered([[-0.4, 1.06, 0], [-0.72, 1.16, 0], [-1.02, 0.92, 0], [-0.98, 0.55, 0], [-0.66, 0.42, 0]], (t) => 0.045 + 0.02 * Math.sin(t * Math.PI), 20, 8));
 }
 
-/** A turned café-table leg hanging down from y = 0, `height` tall. */
-function legGeometry(height: number): THREE.LatheGeometry {
-  // Profile from the foot up: a lathe faces outwards only when its points climb.
-  const pts = [
-    [0, -height],
-    [0.27, -height],
-    [0.3, -height + 0.12],
-    [0.27, -height + 0.42],
-    [0.2, -height + 0.6],
-    [0.24, -3.2],
-    [0.32, -2.55],
-    [0.24, -1.9],
-    [0.27, -1.0],
-    [0.36, -0.82],
-    [0.3, -0.66],
-    [0.4, -0.55],
-    [0.4, 0],
-    [0, 0],
-  ].map(([x, y]) => new THREE.Vector2(x, y));
-  return new THREE.LatheGeometry(pts, 20);
-}
-
-function teapot(): THREE.Group {
-  const g = new THREE.Group();
-  const metal = new THREE.MeshStandardMaterial({ color: '#d9c58f', metalness: 0.85, roughness: 0.28 });
-  const pts = [
-    [0, 0],
-    [0.55, 0],
-    [0.62, 0.08],
-    [0.78, 0.45],
-    [0.72, 0.8],
-    [0.42, 1.05],
-    [0.35, 1.2],
-    [0.42, 1.28],
-    [0.3, 1.38],
-    [0.14, 1.5],
-    [0.07, 1.62],
-    [0, 1.66],
-  ].map(([x, y]) => new THREE.Vector2(x, y));
-  const body = new THREE.Mesh(new THREE.LatheGeometry(pts, 24), metal);
-  body.castShadow = true;
-  g.add(body);
-  addOutline(body, 0.025);
-  const spout = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.11, 0.9, 10), metal);
-  spout.position.set(0.82, 0.75, 0);
-  spout.rotation.z = -0.9;
-  spout.castShadow = true;
-  g.add(spout);
-  const handle = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.05, 8, 16, Math.PI * 1.2), metal);
-  handle.position.set(-0.7, 0.62, 0);
-  handle.rotation.z = Math.PI * 0.4;
-  g.add(handle);
-  return g;
-}
-
-/** The café table: a square wooden frame around a green felt, on four turned legs. */
+/** The café table, with the house teapot on it. */
 export class Table {
   readonly group = new THREE.Group();
   readonly felt: THREE.Mesh;
 
   constructor(scene: THREE.Scene) {
-    // Frame: four mitred boards, each with the grain running along it.
-    const wood = woodTexture();
-    const boardGeo = frameBoard();
-    const boardInk = smoothed(boardGeo);
+    // ── Wood: frame, apron, legs and stretchers in one piece.
+    const wood = new Batch();
+    // Each side a slightly different shade, as if cut from different planks.
+    const planks = ['#ffffff', '#ece2dc', '#f8f1ec', '#e6dbd4'];
     for (let side = 0; side < 4; side++) {
-      const map = wood.clone();
-      map.offset.set(side * 0.37, side * 0.13);
-      map.needsUpdate = true;
-      // Each board a slightly different shade, as if cut from different planks.
-      const board = new THREE.Mesh(boardGeo, toon(['#ffffff', '#f3e9e2', '#fbf4ee', '#efe3da'][side]!, { map }));
-      board.rotation.x = -Math.PI / 2;
-      board.position.y = FRAME_TOP - BOARD_DEPTH - BEVEL;
-      board.castShadow = true;
-      board.receiveShadow = true;
-      const pivot = new THREE.Group();
-      pivot.rotation.y = (side * Math.PI) / 2;
-      pivot.add(board);
-      this.group.add(pivot);
-      addInk(board, 0.05, boardInk);
+      wood.frame({ turn: [0, (side * Math.PI) / 2, 0] });
+      wood.add(moulding(FELT_HALF, FRAME_PROFILE, side), {}, planks[side]);
+      wood.add(moulding(FRAME_HALF - 0.42, APRON_PROFILE, side), {}, '#d9cbc2');
     }
-    // Mitre joints: a dark line across the flat top of each corner, from the felt to the rounding.
-    const jointMat = new THREE.MeshBasicMaterial({ color: '#4a2412', transparent: true, opacity: 0.7 });
-    const j0 = (FELT_HALF + BEVEL * 0.6) * Math.SQRT2;
-    const j1 = (FRAME_HALF - BEVEL - CORNER_R) * Math.SQRT2 + CORNER_R;
+    const legX = FRAME_HALF - 0.8;
+    const legTop = -1.42;
+    const reach = legTop - FLOOR_Y;
+    for (let i = 0; i < 4; i++) {
+      const sx = i === 0 || i === 3 ? -1 : 1;
+      const sz = i < 2 ? -1 : 1;
+      wood.frame({ at: [sx * legX, FLOOR_Y, sz * legX] });
+      // A square block where the apron meets the leg, then the turning.
+      const block = new THREE.BoxGeometry(0.92, 1.06, 0.92);
+      const uv = block.attributes.uv!;
+      for (let k = 0; k < uv.count; k++) uv.setXY(k, uv.getY(k) * 0.13 + i * 0.3, uv.getX(k) * 0.46 + i * 0.2);
+      wood.add(block, { at: [0, reach + 0.48, 0] }, '#ddd0c8');
+      wood.add(alongGrain(turned(LEG_PROFILE.map(([r, y]) => [r, (y / 4.1) * reach] as const), 20), i), {}, '#e6dad2');
+    }
+    wood.frame(null);
     for (let side = 0; side < 4; side++) {
-      const joint = new THREE.Mesh(new THREE.PlaneGeometry(0.035, j1 - j0), jointMat);
-      const a = (side * Math.PI) / 2 + Math.PI / 4;
-      const r = (j0 + j1) / 2;
-      joint.position.set(Math.sin(a) * r, FRAME_TOP + 0.004, Math.cos(a) * r);
-      joint.rotation.set(-Math.PI / 2, 0, a);
-      this.group.add(joint);
+      const a = (side * Math.PI) / 2;
+      const half = legX - 0.12;
+      const rail = turned([[0.09, -half], [0.11, -2.4], [0.14, -0.5], [0.2, -0.34], [0.15, -0.22], [0.24, 0], [0.15, 0.22], [0.2, 0.34], [0.14, 0.5], [0.11, 2.4], [0.09, half]], 12);
+      alongGrain(rail, side + 4).rotateZ(Math.PI / 2);
+      wood.add(rail, { at: [Math.sin(a) * legX, FLOOR_Y + 1.06, Math.cos(a) * legX], turn: [0, a, 0] }, '#dccfc6');
     }
+    this.group.add(wood.mesh(walnut()));
 
-    // Felt, reaching a little under the frame.
+    // ── Brass: a line and corner stars let into the frame, caps on the feet, the teapot on its tray.
+    const brass = new Batch();
+    const gilt = new Batch();
+    const inlay = FRAME_TOP + 0.003;
+    const star = new THREE.Shape();
+    for (let i = 0; i < 16; i++) {
+      const a = (i * Math.PI) / 8;
+      const d = i % 2 ? 0.095 : 0.155;
+      if (i) star.lineTo(Math.cos(a) * d, Math.sin(a) * d);
+      else star.moveTo(d, 0);
+    }
+    star.closePath();
+    const starGeo = new THREE.ShapeGeometry(star).rotateX(-Math.PI / 2);
+    const mid = FRAME_MID - FELT_HALF;
+    for (let side = 0; side < 4; side++) {
+      const a = (side * Math.PI) / 2;
+      const line = new THREE.PlaneGeometry(FELT_HALF * 2 - 0.36, 0.032).rotateX(-Math.PI / 2);
+      gilt.add(line, { at: [Math.sin(a) * (FELT_HALF + mid), inlay, Math.cos(a) * (FELT_HALF + mid)], turn: [0, a, 0] });
+      const c = FELT_HALF + 0.24;
+      gilt.add(starGeo, { at: [Math.sin(a + Math.PI / 4) * c * Math.SQRT2, inlay, Math.cos(a + Math.PI / 4) * c * Math.SQRT2] });
+      const sx = side < 2 ? 1 : -1;
+      const sz = side % 3 === 0 ? 1 : -1;
+      brass.add(turned([[0, 0], [0.2, 0], [0.25, 0.05], [0.25, 0.26], [0.21, 0.36], [0.18, 0.38]], 16), { at: [sx * legX, FLOOR_Y, sz * legX] });
+    }
+    brass.frame({ at: [-0.35, 0, -4.35], turn: [0, 0.5, 0], scale: 0.62 });
+    const tray = turned([[0, 0.05], [0.98, 0.05], [1.06, 0.075], [1.16, 0.14], [1.2, 0.13], [1.12, 0.03], [1.02, 0], [0, 0]].reverse() as [number, number][], 48);
+    brass.add(tray);
+    for (let i = 0; i < 24; i++) {
+      const a = (i / 24) * Math.PI * 2;
+      brass.add(new THREE.SphereGeometry(0.028, 6, 4), { at: [Math.sin(a) * 1.18, 0.135, Math.cos(a) * 1.18] });
+    }
+    brass.frame({ at: [-0.35, 0.03, -4.35], turn: [0, 0.5, 0], scale: 0.62 });
+    teapot(brass);
+    this.group.add(brass.mesh(metal(BRASS, { roughness: 0.24, envMapIntensity: 1.25 })));
+    // (Lying flat, real metal would only mirror the dark of the sky: this keeps its gold.)
+    this.group.add(gilt.mesh(surface('#e9b957', { metalness: 0.35, roughness: 0.34 }), { cast: false }));
+
+    // ── The strip of inlay round the apron.
+    const strip = new Batch();
+    for (let side = 0; side < 4; side++) {
+      const a = (side * Math.PI) / 2;
+      const d = FRAME_HALF - 0.42 + 0.006;
+      strip.add(new THREE.PlaneGeometry(legX * 2 - 0.9, 0.3), { at: [Math.sin(a) * d, -0.7, Math.cos(a) * d], turn: [0, a, 0] });
+    }
+    this.group.add(strip.mesh(glazed('#ffffff', { map: marquetry(), roughness: 0.4, clearcoat: 0.5 }), { cast: false }));
+
+    // ── Felt, reaching a little under the frame.
     const half = FELT_HALF + 0.2;
     this.felt = new THREE.Mesh(
       new THREE.PlaneGeometry(half * 2, half * 2),
-      new THREE.MeshLambertMaterial({ map: feltTexture(half) }),
+      cloth('#ffffff', { map: feltTexture(half), normalMap: normalMap(noiseField(128, 48, 2, 9), [128, 128], 0.75, [26, 26]), roughness: 0.97, fuzz: 0.42, rim: 0.05, envMapIntensity: 0.8 }),
     );
     this.felt.rotation.x = -Math.PI / 2;
     this.felt.receiveShadow = true;
     this.felt.name = 'felt';
     this.group.add(this.felt);
 
-    // Apron under the top, legs at the corners and low stretchers between them.
-    const legWood = '#9c5c33';
-    const apronY = FRAME_TOP - BOARD_DEPTH - BEVEL * 2;
-    const apron = toonMesh(new THREE.BoxGeometry((FRAME_HALF - 0.35) * 2, 0.62, (FRAME_HALF - 0.35) * 2), '#935631');
-    apron.position.y = apronY - 0.31;
-    addInk(apron, 0.07);
-    this.group.add(apron);
-    const legTop = apronY - 0.05;
-    const legH = legTop - FLOOR_Y;
-    const legGeo = legGeometry(legH);
-    const legInset = FRAME_HALF - 0.78;
-    for (const [sx, sz] of [
-      [-1, -1],
-      [1, -1],
-      [1, 1],
-      [-1, 1],
-    ] as const) {
-      const leg = toonMesh(legGeo, legWood, { outline: 0.04 });
-      leg.position.set(sx * legInset, legTop, sz * legInset);
-      this.group.add(leg);
+    // A suit in each corner's notch, upright for the near seat (where the camera always is).
+    const badges = new Batch();
+    const at = FELT_HALF - 0.62;
+    for (const [i, [sx, sz]] of ([[-1, -1], [1, -1], [1, 1], [-1, 1]] as const).entries()) {
+      const g = new THREE.PlaneGeometry(0.72, 0.72).rotateX(-Math.PI / 2);
+      const uv = g.attributes.uv!;
+      for (let k = 0; k < uv.count; k++) uv.setXY(k, uv.getX(k) * 0.5 + (i % 2) * 0.5, uv.getY(k) * 0.5 + (i < 2 ? 0.5 : 0));
+      badges.add(g, { at: [sx * at, 0.004, sz * at] });
     }
-    const railGeo = new THREE.CylinderGeometry(0.12, 0.12, legInset * 2, 10);
-    for (let side = 0; side < 4; side++) {
-      const rail = toonMesh(railGeo, legWood, { outline: 0.035 });
-      const a = (side * Math.PI) / 2;
-      rail.position.set(Math.sin(a) * legInset, FLOOR_Y + 1.15, Math.cos(a) * legInset);
-      rail.rotation.set(0, a, Math.PI / 2);
-      this.group.add(rail);
-    }
-
-    // A teapot for the table (each player's own order stands in front of them), at the far edge
-    // between that player's stock and pile.
-    const pot = teapot();
-    pot.position.set(-0.35, 0, -4.35);
-    pot.rotation.y = 0.5;
-    pot.scale.setScalar(0.62);
-    this.group.add(pot);
+    const sewn = badges.mesh(surface('#ffffff', { map: suitBadges(), transparent: true, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), { cast: false });
+    this.group.add(sewn);
 
     scene.add(this.group);
   }

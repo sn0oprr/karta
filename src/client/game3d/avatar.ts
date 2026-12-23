@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { type CharacterId, SKIN_TONES } from '../../shared/protocol';
 import { type Beard, type Crop, type Curly, type GlassesKind, beard, cropHair, curlyHair, glasses, grin, hashSeed, maneHair, shades, sleepyLid, strawHat } from './features';
+import { buildChair } from './furniture';
 import { addOutline, toon } from './materials';
 import { type Outfit, TORSO, addWatch, dress, torsoScale } from './outfits';
 import { animator, ease } from './tween';
@@ -342,39 +343,6 @@ function basic(color: THREE.ColorRepresentation, opts: THREE.MeshBasicMaterialPa
   return new THREE.MeshBasicMaterial({ color, ...opts });
 }
 
-/** A blue café chair (shared by avatars and empty seats). */
-export function buildChair(): THREE.Group {
-  const chair = new THREE.Group();
-  const mat = toon('#2f6fc4');
-  const back = new THREE.Mesh(new THREE.BoxGeometry(3.0, 3.4, 0.3), mat);
-  back.position.set(0, -1.1, 0.95);
-  back.castShadow = true;
-  addOutline(back, 0.03);
-  const slatMat = toon('#f3efe6');
-  for (const x of [-0.75, 0, 0.75]) {
-    const slat = new THREE.Mesh(new THREE.BoxGeometry(0.32, 2.4, 0.32), slatMat);
-    slat.position.set(x, -1.05, 0.96);
-    chair.add(slat);
-  }
-  const seat = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.35, 2.6), mat);
-  seat.position.set(0, -3.0, -0.2);
-  seat.castShadow = true;
-  addOutline(seat, 0.03);
-  chair.add(back, seat);
-  for (const [x, z] of [
-    [-1.3, -1.3],
-    [1.3, -1.3],
-    [-1.3, 0.9],
-    [1.3, 0.9],
-  ] as const) {
-    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 2.6, 6), mat);
-    leg.position.set(x, -4.3, z);
-    leg.castShadow = true;
-    chair.add(leg);
-  }
-  return chair;
-}
-
 /** Polka-dot fabric for the grandma's headscarf. */
 function scarfTexture(color: string): THREE.CanvasTexture {
   const c = document.createElement('canvas');
@@ -428,8 +396,8 @@ export class Avatar {
   private armL: THREE.Group;
   private armR: THREE.Group;
   /** The shirt, recoloured by setColor (null when the character wears their own clothes). */
-  private shirtMat: THREE.MeshToonMaterial | null;
-  private skinMats: THREE.MeshToonMaterial[] = [];
+  private shirtMat: THREE.MeshStandardMaterial | null;
+  private skinMats: THREE.MeshStandardMaterial[] = [];
   private allMats: THREE.Material[] = [];
   /** The avatar's own meshes (not the cards it may be holding). */
   private ownMeshes: THREE.Mesh[] = [];
@@ -1037,7 +1005,7 @@ export class Avatar {
       if (!(m instanceof THREE.ShaderMaterial)) mats.add(m);
     }
     for (const m of mats) {
-      (m as THREE.MeshToonMaterial).map?.dispose();
+      (m as THREE.MeshStandardMaterial).map?.dispose();
       m.dispose();
     }
   }

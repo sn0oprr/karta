@@ -32,7 +32,7 @@ export interface BodyParts {
   arms: THREE.Mesh[];
   build: number;
   /** A fresh skin material. */
-  skin: () => THREE.MeshToonMaterial;
+  skin: () => THREE.MeshStandardMaterial;
 }
 
 export interface Dressed {
@@ -81,7 +81,7 @@ function isDark(color: string): boolean {
   return c.r * 0.3 + c.g * 0.59 + c.b * 0.11 < 0.08;
 }
 
-function painted(draw: (ctx: CanvasRenderingContext2D) => void): THREE.MeshToonMaterial {
+function painted(draw: (ctx: CanvasRenderingContext2D) => void): THREE.MeshStandardMaterial {
   const [canvas, ctx] = makeCanvas(TW, TH);
   draw(ctx);
   return toon('#ffffff', { map: canvasTexture(canvas, { anisotropy: 4 }) });
@@ -145,7 +145,7 @@ function sprig(ctx: CanvasRenderingContext2D, x: number, y: number, size: number
 }
 
 /** Short sleeves: the shirt at the shoulder, bare arm below (v = 1 is the shoulder end). */
-function shortSleeves(color: string, skin: string, print?: string): THREE.MeshToonMaterial {
+function shortSleeves(color: string, skin: string, print?: string): THREE.MeshStandardMaterial {
   const [canvas, ctx] = makeCanvas(32, 128);
   ctx.fillStyle = skin;
   ctx.fillRect(0, 0, 32, 128);
