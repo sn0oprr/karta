@@ -1,7 +1,8 @@
 /** The café's furniture: rush-seated blue chairs, a small marble table, a birdcage, and the cat. */
 import * as THREE from 'three';
-import { Batch, bent, roundedBox, turned } from './batch';
+import { Batch, bent, roundedBox, turned, turnery } from './batch';
 import { canvasTexture, contactShade, glazed, heightOf, makeCanvas, normalMap, sequence, solid, surface } from './materials';
+import { facets } from './sculpt';
 
 /** Where the floor is, in a chair's own units (see `AVATAR_SCALE` in board.ts and `AVATAR_Y` in layout.ts). */
 export const CHAIR_FLOOR = -6.76;
@@ -72,10 +73,10 @@ function makeChairParts() {
   for (const m of [-1, 1]) {
     // Back posts lean away above the seat and end in a turned knob.
     b.add(bent([[m * 1.34, CHAIR_FLOOR, back + 0.16], [m * 1.34, SEAT_Y - 0.4, back], [m * 1.34, SEAT_Y + 0.6, zAt(SEAT_Y + 0.6)], [m * 1.34, 0.42, zAt(0.42)]], 0.15, 12, 8));
-    b.add(turned([[0.0, -0.16], [0.15, -0.12], [0.15, 0], [0.1, 0.05], [0.17, 0.16], [0.17, 0.26], [0.09, 0.36], [0, 0.38]], 10), { at: [m * 1.34, 0.5, zAt(0.5)] });
+    b.add(turnery([[0.0, -0.16], [0.15, -0.12], [0.15, 0], [0.1, 0.05], [0.17, 0.16], [0.17, 0.26], [0.09, 0.36], [0, 0.38]], facets(16)), { at: [m * 1.34, 0.5, zAt(0.5)] });
     // Front legs, with a ring where the rungs meet them.
     b.add(
-      turned([[0.1, 0], [0.13, 0.3], [0.16, 1.2], [0.2, 1.3], [0.16, 1.4], [0.16, 3.2], [0.2, 3.36], [0.2, 3.7], [0.12, 3.82], [0, 3.84]], 10),
+      turnery([[0.1, 0], [0.13, 0.3], [0.16, 1.2], [0.2, 1.3], [0.16, 1.4], [0.16, 3.2], [0.2, 3.36], [0.2, 3.7], [0.12, 3.82], [0, 3.84]], facets(14)),
       { at: [m * 1.34, CHAIR_FLOOR, -1.42] },
     );
     for (const y of [-5.5, -4.45]) b.add(bent([[m * 1.34, y, -1.42], [m * 1.34, y, back + 0.06]], 0.085, 1, 6));
@@ -153,7 +154,7 @@ export function bistroTable(): THREE.Group {
   for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i) / 4 + 0.5, p.getZ(i) / 4 + 0.5);
   const iron = new Batch();
   iron.add(turned([[0, 3.9], [0.5, 3.9], [0.55, 3.98], [0.3, 4.03], [0, 4.03]], 16));
-  iron.add(turned([[0.2, 0.6], [0.24, 0.9], [0.15, 1.2], [0.13, 2.6], [0.24, 2.8], [0.13, 3.0], [0.14, 3.9]], 14));
+  iron.add(turnery([[0.2, 0.6], [0.24, 0.9], [0.15, 1.2], [0.13, 2.6], [0.24, 2.8], [0.13, 3.0], [0.14, 3.9]], facets(18)));
   for (let i = 0; i < 3; i++) {
     const a = (i / 3) * Math.PI * 2 + 0.4;
     const s = Math.sin(a);
@@ -184,7 +185,7 @@ export function birdcage(): THREE.Group {
     blue.add(new THREE.TorusGeometry(rr, t, 6, 32).rotateX(Math.PI / 2), { at: [0, y, 0] });
   }
   blue.add(turned([[0, 0.02], [r + 0.12, 0.02], [r + 0.14, 0.1], [r + 0.06, 0.2], [0, 0.22]], 32));
-  blue.add(turned([[0, 3.0], [0.14, 3.02], [0.18, 3.12], [0.06, 3.22], [0.1, 3.32], [0, 3.42]], 12));
+  blue.add(turnery([[0, 3.0], [0.14, 3.02], [0.18, 3.12], [0.06, 3.22], [0.1, 3.32], [0, 3.42]], facets(18)));
   blue.add(new THREE.TorusGeometry(0.13, 0.03, 5, 14), { at: [0, 3.52, 0] });
   for (let i = 0; i < 10; i++) {
     const a = ((i + 0.5) / 10) * Math.PI * 2;

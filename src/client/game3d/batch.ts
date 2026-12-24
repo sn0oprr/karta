@@ -1,5 +1,6 @@
 /** Static scenery is made of many small parts, merged here so that each material costs one draw call. */
 import * as THREE from 'three';
+import { detail } from './quality';
 
 export interface Placement {
   at?: [x: number, y: number, z: number];
@@ -29,6 +30,26 @@ export function turned(profile: readonly (readonly [number, number])[], segments
     start,
     length,
   );
+}
+
+/** Turned wood and cast metal: like `turned`, with the beads and hollows running into each other in curves. */
+export function turnery(profile: readonly (readonly [number, number])[], segments = 24): THREE.LatheGeometry {
+  const at = profile.map(([r, y]) => new THREE.Vector3(r, y, 0));
+  const curve = new THREE.CatmullRomCurve3(at, false, 'centripetal');
+  const steps = detail.shape < 1 ? 2 : 3;
+  const points: [number, number][] = [];
+  const chord = new THREE.Line3();
+  for (let i = 0; i < at.length; i++) {
+    points.push([at[i]!.x, at[i]!.y]);
+    if (i === at.length - 1) break;
+    chord.set(at[i]!, at[i + 1]!);
+    for (let k = 1; k < steps; k++) {
+      const p = curve.getPoint((i + k / steps) / (at.length - 1), new THREE.Vector3());
+      // (Straight stretches need no more points.)
+      if (chord.closestPointToPoint(p, true, v).distanceTo(p) > 0.004) points.push([Math.max(0, p.x), p.y]);
+    }
+  }
+  return turned(points, segments);
 }
 
 /** A round bar bent through the given points. */

@@ -1,10 +1,10 @@
 /** The card table: a varnished walnut frame with a brass line let into it, around an embroidered green felt. */
 import * as THREE from 'three';
-import { Batch, tapered, turned } from './batch';
+import { Batch, tapered, turned, turnery } from './batch';
 import { FLOOR_Y } from './environment';
 import { BRASS, canvasTexture, cloth, glazed, makeCanvas, metal, noiseField, normalMap, sequence, surface } from './materials';
 import { detail } from './quality';
-import { mix } from './sculpt';
+import { facets, mix } from './sculpt';
 
 /** Half the side of the green felt (the playing surface), as seen inside the frame. */
 export const FELT_HALF = 5.0;
@@ -501,9 +501,9 @@ const LEG_PROFILE = [
 
 /** A pear-bellied teapot of beaten brass, about 1.7 tall. */
 function teapot(b: Batch) {
-  const body = turned(
+  const body = turnery(
     [[0, 0], [0.42, 0], [0.46, 0.05], [0.4, 0.12], [0.56, 0.24], [0.72, 0.46], [0.74, 0.62], [0.62, 0.86], [0.44, 1.04], [0.36, 1.14], [0.42, 1.18], [0.43, 1.22], [0.34, 1.27], [0.24, 1.4], [0.13, 1.5], [0.07, 1.54], [0.11, 1.6], [0.1, 1.67], [0, 1.71]],
-    40,
+    facets(56),
   );
   // Flutes round the belly.
   const p = body.attributes.position!;
@@ -548,13 +548,14 @@ export class Table {
       const uv = block.attributes.uv!;
       for (let k = 0; k < uv.count; k++) uv.setXY(k, uv.getY(k) * 0.13 + i * 0.3, uv.getX(k) * 0.46 + i * 0.2);
       wood.add(block, { at: [0, reach + 0.48, 0] }, '#ddd0c8');
-      wood.add(alongGrain(turned(LEG_PROFILE.map(([r, y]) => [r, (y / 4.1) * reach] as const), 20), i), {}, '#e6dad2');
+      wood.add(alongGrain(turnery(LEG_PROFILE.map(([r, y]) => [r, (y / 4.1) * reach] as const), facets(28)), i), {}, '#e6dad2');
     }
     wood.frame(null);
     for (let side = 0; side < 4; side++) {
       const a = (side * Math.PI) / 2;
       const half = legX - 0.12;
-      const rail = turned([[0.09, -half], [0.11, -2.4], [0.14, -0.5], [0.2, -0.34], [0.15, -0.22], [0.24, 0], [0.15, 0.22], [0.2, 0.34], [0.14, 0.5], [0.11, 2.4], [0.09, half]], 12);
+      // A ball between two rings in the middle.
+      const rail = turnery([[0.09, -half], [0.11, -2.4], [0.13, -0.56], [0.2, -0.42], [0.13, -0.28], [0.22, -0.13], [0.25, 0], [0.22, 0.13], [0.13, 0.28], [0.2, 0.42], [0.13, 0.56], [0.11, 2.4], [0.09, half]], facets(18));
       alongGrain(rail, side + 4).rotateZ(Math.PI / 2);
       wood.add(rail, { at: [Math.sin(a) * legX, FLOOR_Y + 1.06, Math.cos(a) * legX], turn: [0, a, 0] }, '#dccfc6');
     }
@@ -582,7 +583,7 @@ export class Table {
       gilt.add(starGeo, { at: [Math.sin(a + Math.PI / 4) * c * Math.SQRT2, inlay, Math.cos(a + Math.PI / 4) * c * Math.SQRT2] });
       const sx = side < 2 ? 1 : -1;
       const sz = side % 3 === 0 ? 1 : -1;
-      brass.add(turned([[0, 0], [0.2, 0], [0.25, 0.05], [0.25, 0.26], [0.21, 0.36], [0.18, 0.38]], 16), { at: [sx * legX, FLOOR_Y, sz * legX] });
+      brass.add(turned([[0, 0], [0.2, 0], [0.25, 0.05], [0.25, 0.26], [0.21, 0.36], [0.18, 0.38]], facets(24)), { at: [sx * legX, FLOOR_Y, sz * legX] });
     }
     brass.frame({ at: [-0.35, 0, -4.35], turn: [0, 0.5, 0], scale: 0.62 });
     const tray = turned([[0, 0.05], [0.98, 0.05], [1.06, 0.075], [1.16, 0.14], [1.2, 0.13], [1.12, 0.03], [1.02, 0], [0, 0]].reverse() as [number, number][], 48);
