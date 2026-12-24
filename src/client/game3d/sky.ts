@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { HAZE, SKY_GLSL, SUN_DIR } from './look';
 import { noiseField, sequence } from './materials';
+import { facets, smoothstep } from './sculpt';
 
 /** Height of the sea. */
 export const SEA_Y = -21;
@@ -31,6 +32,118 @@ function noiseTexture(): THREE.DataTexture {
   noise.generateMipmaps = true;
   noise.needsUpdate = true;
   return noise;
+}
+
+/** Land seen across the water: `look` is how much sun a point gets, how far it stands out (0 in a gully), its height. */
+function hazy(pos: number[], look: number[], idx: number[], low: string, high: string): THREE.Mesh {
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('look', new THREE.Float32BufferAttribute(look, 3));
+  geo.setIndex(idx);
+  const mat = new THREE.ShaderMaterial({
+    side: THREE.DoubleSide,
+    uniforms: { tNoise: { value: noiseTexture() }, uLow: { value: new THREE.Color(low) }, uHigh: { value: new THREE.Color(high) } },
+    vertexShader: /* glsl */ `
+      attribute vec3 look;
+      varying vec3 vLook;
+      varying vec2 vAt;
+      void main() {
+        vLook = look;
+        vAt = vec2( atan( position.z, position.x ) * 4.0, position.y * 0.03 );
+        gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 );
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      varying vec3 vLook;
+      varying vec2 vAt;
+      uniform sampler2D tNoise;
+      uniform vec3 uLow;
+      uniform vec3 uHigh;
+      void main() {
+        // Woods and bare rock.
+        float cover = texture2D( tNoise, vAt ).g - 0.5;
+        float lit = clamp( vLook.x + cover * 0.3, 0.0, 1.0 );
+        vec3 c = uHigh * mix( 0.78, 1.0, lit ) * mix( 0.92, 1.0, vLook.y );
+        c = mix( c, vec3( 1.0, 0.85, 0.7 ), lit * lit * 0.26 );
+        // The haze over the water takes the lower slopes.
+        gl_FragColor = vec4( mix( uLow, c, smoothstep( 0.0, 0.75, vLook.z ) * 0.94 ), 1.0 );
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+  const m = new THREE.Mesh(geo, mat);
+  m.renderOrder = -9;
+  m.frustumCulled = false;
+  return m;
+}
+
+/**
+ * Boukornine, "the one with two horns". Each part: where along the shore, how much nearer to us than the crest,
+ * height, width, and how round it is on top.
+ */
+const PEAKS = [
+  // The horns, broad enough to meet in a high saddle…
+  [-10.5, 0, 23, 31, 1.25],
+  [10.5, 0, 20.5, 27, 1.25],
+  // …and the foothills.
+  [-40, 5, 8.5, 20, 1.4],
+  [38, 5, 8, 19, 1.4],
+  [-14, 13, 8.5, 15, 1.4],
+  [15, 12, 8, 14, 1.4],
+  [-66, 4, 5.5, 20, 1.4],
+  [66, 4, 6, 20, 1.4],
+] as const;
+
+/** A flattened relief: lit as if it were as deep as it is wide, but standing in a narrow strip behind the sea. */
+function boukornine(): THREE.Mesh {
+  const [cols, rows] = [facets(200), facets(30)];
+  // The columns stand closest together at the two horns, the rows run from the crest's side down to the water.
+  const xs = Array.from({ length: cols + 1 }, (_, j) => {
+    const u = (j / cols) * 2 - 1;
+    return 88 * u * (0.4 + 0.6 * u * u);
+  });
+  const ds = Array.from({ length: rows + 1 }, (_, i) => (34 * i) / rows);
+  const w = rows + 1;
+  const tall = new Float32Array(xs.length * w);
+  const spur = new Float32Array(xs.length * w);
+  /** Sharp ridges and round gullies by turns, one of each per unit. */
+  const ridged = (t: number) => 1 - 2 * Math.abs(Math.sin(Math.PI * t));
+  for (let k = 0; k < tall.length; k++) {
+    const [x, d] = [xs[Math.floor(k / w)]!, ds[k % w]!];
+    PEAKS.forEach(([px, pd, height, width, round], i) => {
+      // (Every part is longer along the shore than towards us.)
+      const [dx, dd] = [x - px, (d - pd) * 1.7];
+      const far = Math.sqrt(dx * dx + dd * dd) / width;
+      if (far > 2.4) return;
+      // Spurs fan out from the peak, wandering, and split on their way down.
+      const turn = Math.atan2(dd, dx);
+      const a = (turn + 0.35 * Math.sin(turn + i) + 0.2 * Math.sin(turn * 2 + i * 2.3)) / (Math.PI * 2);
+      const s = 0.62 * ridged(a * 7 + 0.22 * Math.sin(far * 4 + i)) + 0.38 * ridged(a * 18 + 0.3 * Math.sin(far * 7 + i * 1.7)) * smoothstep(0.15, 0.9, far);
+      const y = height * Math.exp(-1.5 * Math.pow(far / (1 + 0.3 * s), round));
+      if (y > tall[k]!) [tall[k], spur[k]] = [y, s];
+    });
+  }
+  const pos: number[] = [];
+  const look: number[] = [];
+  const idx: number[] = [];
+  const sun = new THREE.Vector3(-0.72, 0.52, 0.46).normalize();
+  const n = new THREE.Vector3();
+  xs.forEach((x, j) => {
+    // (Ahead of the players, a little to the right.)
+    const a = -1.12 + x / SEA_R;
+    const [l, r] = [Math.max(0, j - 1), Math.min(cols, j + 1)];
+    ds.forEach((d, i) => {
+      const k = j * w + i;
+      const [f, t] = [Math.max(0, i - 1), Math.min(rows, i + 1)];
+      n.set((tall[l * w + i]! - tall[r * w + i]!) / (xs[r]! - xs[l]!), 1, (tall[j * w + f]! - tall[j * w + t]!) / (ds[t]! - ds[f]!)).normalize();
+      const reach = SEA_R + 5 - d * 0.25;
+      pos.push(Math.cos(a) * reach, SEA_Y + tall[k]! - 0.9, Math.sin(a) * reach);
+      look.push(Math.max(0, n.dot(sun)), 0.5 + spur[k]! * 0.5, tall[k]! / Math.max(4, tall[j * w]!));
+      if (j < cols && i < rows) idx.push(k, k + 1, k + w, k + 1, k + w + 1, k + w);
+    });
+  });
+  return hazy(pos, look, idx, '#c6ccda', '#8493b8');
 }
 
 const haze = new THREE.Color(HAZE);
@@ -155,105 +268,33 @@ export class Sky {
     return m;
   }
 
-  /** Ridges across the gulf, paler the further they are; the two horns of Boukornine stand out among them. */
+  /** The coast across the gulf: ranges flattened by the haze, and before them Jebel Boukornine. */
   private mountains(): THREE.Group {
     const g = new THREE.Group();
     const rnd = sequence(23);
-    const ridge = (o: { r: number; steps: number; height: (a: number) => number; low: string; high: string; horns: [number, number]; relief: number }) => {
-      const pos: number[] = [];
-      const at: number[] = [];
-      const idx: number[] = [];
-      for (let i = 0; i <= o.steps; i++) {
-        // From behind the café round to the east.
-        const a = -Math.PI * 1.02 + (i / o.steps) * Math.PI * 1.3;
-        const x = Math.cos(a) * o.r;
-        const z = Math.sin(a) * o.r;
-        const lean = (o.height(a + 0.012) - o.height(a - 0.012)) * 0.16;
-        pos.push(x, SEA_Y - 1, z, x, SEA_Y + Math.max(0.3, o.height(a)), z);
-        at.push(a, 0, lean, a, 1, lean);
-        if (i < o.steps) idx.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2);
-      }
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-      geo.setAttribute('at', new THREE.Float32BufferAttribute(at, 3));
-      geo.setIndex(idx);
-      const mat = new THREE.ShaderMaterial({
-        side: THREE.DoubleSide,
-        uniforms: {
-          tNoise: { value: noiseTexture() },
-          uLow: { value: new THREE.Color(o.low) },
-          uHigh: { value: new THREE.Color(o.high) },
-          uHorns: { value: new THREE.Vector2(...o.horns) },
-          uRelief: { value: o.relief },
-        },
-        vertexShader: /* glsl */ `
-          attribute vec3 at;
-          varying vec3 vAt;
-          void main() {
-            vAt = at;
-            gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 );
-          }
-        `,
-        fragmentShader: /* glsl */ `
-          // The angle from the café, the height (1 at the crest), and which way the crest leans.
-          varying vec3 vAt;
-          uniform sampler2D tNoise;
-          uniform vec3 uLow;
-          uniform vec3 uHigh;
-          uniform vec2 uHorns;
-          uniform float uRelief;
-          // Spurs run down from the crest, spreading out and wandering on their way.
-          float spurs( float a, float down ) {
-            float mid = 0.5 * ( uHorns.x + uHorns.y );
-            float horn = mix( uHorns.x, uHorns.y, smoothstep( -0.05, 0.05, a - mid ) );
-            float s = horn + ( a - horn ) / ( 1.0 + 1.5 * down );
-            s += ( texture2D( tNoise, vec2( a * 1.7, down * 0.4 ) ).g - 0.5 ) * 0.06 * down;
-            return texture2D( tNoise, vec2( s * 2.3, 0.23 + down * 0.05 ) ).r * 0.8 + texture2D( tNoise, vec2( s * 4.7, 0.61 + down * 0.08 ) ).g * 0.2;
-          }
-          void main() {
-            float down = 1.0 - vAt.y;
-            float lit = clamp( 0.5 + vAt.z + uRelief * ( spurs( vAt.x + 0.005, down ) - spurs( vAt.x - 0.005, down ) ), 0.0, 1.0 );
-            // Flanks turned towards the sun are warmer and brighter; the haze over the water takes them all.
-            float clear = smoothstep( 0.0, 0.75, vAt.y );
-            vec3 slope = uHigh * mix( 0.8, 1.0, lit );
-            slope = mix( slope, vec3( 1.0, 0.87, 0.72 ), lit * lit * 0.28 );
-            gl_FragColor = vec4( mix( uLow, slope, clear * 0.94 ), 1.0 );
-            #include <tonemapping_fragment>
-            #include <colorspace_fragment>
-          }
-        `,
-      });
-      const m = new THREE.Mesh(geo, mat);
-      m.renderOrder = -9;
-      m.frustumCulled = false;
-      g.add(m);
-    };
     const phases = Array.from({ length: 8 }, () => rnd() * 7);
     const rough = (a: number, k: number) =>
       Math.sin(a * 9 + phases[k]!) * 0.5 + Math.sin(a * 21 + phases[k + 1]!) * 0.28 + Math.sin(a * 47 + phases[k + 2]!) * 0.14 + Math.sin(a * 110 + phases[k + 3]!) * 0.05;
     const bump = (a: number, at: number, w: number) => Math.exp(-(((a - at) / w) ** 2));
-    const crags = (a: number) => Math.sin(a * 83 + 1) * 0.36 + Math.sin(a * 171 + 2) * 0.2 + Math.sin(a * 330) * 0.09;
+    const range = (r: number, steps: number, height: (a: number) => number, low: string, high: string) => {
+      const pos: number[] = [];
+      const look: number[] = [];
+      const idx: number[] = [];
+      for (let i = 0; i <= steps; i++) {
+        // From behind the café round to the east.
+        const a = -Math.PI * 1.02 + (i / steps) * Math.PI * 1.3;
+        const [x, z] = [Math.cos(a) * r, Math.sin(a) * r];
+        const lit = 0.5 + (height(a + 0.02) - height(a - 0.02)) * 0.16;
+        pos.push(x, SEA_Y - 1, z, x, SEA_Y + Math.max(0.3, height(a)), z);
+        look.push(lit, 0.5, 0, lit, 0.5, 1);
+        if (i < steps) idx.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2);
+      }
+      g.add(hazy(pos, look, idx, low, high));
+    };
     // The far range, almost the colour of the air.
-    ridge({
-      r: SEA_R + 14,
-      steps: 240,
-      height: (a) => 8.5 + rough(a, 0) * 4 + 5 * bump(a, -2.3, 0.35),
-      low: '#d3d8e4',
-      high: '#b9c2d8',
-      horns: [-2.3, -0.6],
-      relief: 3.5,
-    });
-    // Boukornine: two horns with a saddle between, right of the far player.
-    ridge({
-      r: SEA_R + 4,
-      steps: 620,
-      height: (a) =>
-        3.4 + rough(a, 4) * 1.7 + 15.5 * bump(a, -1.2, 0.085) + 12.5 * bump(a, -1.045, 0.07) + 6 * bump(a, -1.12, 0.22) + 4 * bump(a, -0.35, 0.3) + crags(a) * (0.35 + 1.1 * bump(a, -1.12, 0.17)),
-      low: '#c6ccda',
-      high: '#8493b8',
-      horns: [-1.2, -1.045],
-      relief: 5.5,
-    });
+    range(SEA_R + 14, 200, (a) => 8.5 + rough(a, 0) * 4 + 5 * bump(a, -2.3, 0.35), '#d3d8e4', '#b9c2d8');
+    range(SEA_R + 7, 260, (a) => 3.4 + rough(a, 4) * 1.7 + 6 * bump(a, -1.12, 0.22) + 4 * bump(a, -0.35, 0.3), '#c6ccda', '#8d9bbe');
+    g.add(boukornine());
     return g;
   }
 

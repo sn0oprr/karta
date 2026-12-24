@@ -48,7 +48,7 @@ function hillside(): THREE.Mesh {
       col.push(c.r, c.g, c.b);
       if (i < spokes && j < rings) {
         const k = j * (spokes + 1) + i;
-        idx.push(k, k + spokes + 1, k + 1, k + 1, k + spokes + 1, k + spokes + 2);
+        idx.push(k, k + 1, k + spokes + 1, k + 1, k + spokes + 2, k + spokes + 1);
       }
     }
   }
@@ -57,8 +57,7 @@ function hillside(): THREE.Mesh {
   geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   geo.setIndex(idx);
   geo.computeVertexNormals();
-  // (Seen from above only, whichever way the triangles were wound.)
-  return new THREE.Mesh(geo, surface('#ffffff', { vertexColors: true, roughness: 1, side: THREE.DoubleSide }));
+  return new THREE.Mesh(geo, surface('#ffffff', { vertexColors: true, roughness: 1 }));
 }
 
 const unit = () => new THREE.BoxGeometry(1, 1, 1);
@@ -195,7 +194,7 @@ export function buildVillage(): THREE.Group {
       }
     }
   }
-  const houses = b.mesh(surface('#ffffff', { roughness: 0.92, side: THREE.DoubleSide }), { cast: false, receive: false });
+  const houses = b.mesh(surface('#ffffff', { roughness: 0.92 }), { cast: false, receive: false });
   const green = trees.mesh(surface('#ffffff', { roughness: 0.95, side: THREE.DoubleSide }), { cast: false, receive: false });
   g.add(houses, green);
   return g;

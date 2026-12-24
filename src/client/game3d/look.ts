@@ -45,6 +45,16 @@ vec3 CustomToneMapping( vec3 color ) {
 }
 
 /**
+ * With multisampling, a triangle thinner than a pixel is shaded at a point beside it, where its vertex
+ * colours may have run on far past white: a spark on the edge of a hill or a leaf. `centroid` keeps
+ * that point inside the triangle.
+ */
+{
+  const chunk = THREE.ShaderChunk as { color_pars_vertex: string; color_pars_fragment: string };
+  for (const part of ['color_pars_vertex', 'color_pars_fragment'] as const) chunk[part] = chunk[part].replace('varying vec4 vColor;', 'centroid varying vec4 vColor;');
+}
+
+/**
  * Shadows get a wide, soft penumbra. three.js takes five samples, which shows as grain that wide:
  * this takes as many as the quality tier affords. A material's own `SHADOW_TAPS` define wins.
  */
