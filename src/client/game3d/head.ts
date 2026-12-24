@@ -8,7 +8,7 @@
 import * as THREE from 'three';
 import { Batch, bent, tapered } from './batch';
 import { canvasTexture, glazed, makeCanvas, surface } from './materials';
-import { bell, grid, lock, mix, smoothstep, spindle } from './sculpt';
+import { bell, facets, grid, lock, mix, smoothstep, spindle } from './sculpt';
 
 /** The direction at azimuth `a` (0 is the face, + the character's right) and latitude `lat`. */
 export function direction(a: number, lat: number, out = new THREE.Vector3()): THREE.Vector3 {
@@ -101,7 +101,7 @@ export function addHead(b: Batch, shape: HeadShape, skin: string, o: { ears?: nu
   const up = new THREE.Vector3(0, 1, -0.07).normalize();
   const d = new THREE.Vector3();
   b.add(
-    grid(56, 42, true, (u, v, p, tint) => {
+    grid(facets(56), facets(42), true, (u, v, p, tint) => {
       const a = u * Math.PI * 2;
       const th = Math.PI * Math.pow(v, 1.4);
       const s = Math.sin(th);
@@ -119,7 +119,7 @@ export function addHead(b: Batch, shape: HeadShape, skin: string, o: { ears?: nu
   const n = shape.nose;
   const tip = shape.at(0, -0.1, 0.015);
   b.add(
-    grid(22, 14, true, (u, v, p, tint) => {
+    grid(facets(22), facets(14), true, (u, v, p, tint) => {
       const a = u * Math.PI * 2;
       const t = v * Math.PI;
       p.set(Math.cos(a) * Math.sin(t), Math.cos(t), Math.sin(a) * Math.sin(t));
@@ -139,7 +139,7 @@ export function addHead(b: Batch, shape: HeadShape, skin: string, o: { ears?: nu
   const shell = [[0, 0.088], [0.08, 0.082], [0.135, 0.092], [0.175, 0.13], [0.215, 0.15], [0.25, 0.122], [0.262, 0.04], [0.21, -0.06], [0.1, -0.09]] as const;
   for (const s of [-1, 1]) {
     b.add(
-      grid(22, shell.length - 1, true, (u, v, p, tint) => {
+      grid(facets(22), shell.length - 1, true, (u, v, p, tint) => {
         const i = Math.round(v * (shell.length - 1));
         const [r, out] = shell[i]!;
         const a = u * Math.PI * 2;

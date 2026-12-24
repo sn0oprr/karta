@@ -6,6 +6,7 @@
  */
 import * as THREE from 'three';
 import type { Quality } from './quality';
+import { compileFor } from './shaders';
 
 /** Can this browser draw into floating-point images? (Else the scene goes straight to the screen.) */
 export function canPostProcess(): boolean {
@@ -379,6 +380,25 @@ export class PostPipeline {
       const s = Math.min(0.5, FAR_HEIGHT / h);
       this.far = [image(w * s, h * s), image(w * s, h * s)];
     }
+  }
+
+  /** Compiles the shaders of `world` and of the effects, for the images they are drawn into. */
+  async compile(world: THREE.Scene, camera: THREE.Camera) {
+    const r = this.renderer;
+    const q = this.quality;
+    const mats = [
+      ...(q.bloom ? [this.brightMat, this.downMat, this.upMat] : []),
+      ...(q.ao ? [this.aoMat, this.aoBlurMat] : []),
+      ...(q.depthOfField ? [this.farMat, this.farBlurMat] : []),
+    ];
+    r.setRenderTarget(this.scene);
+    const waits = [compileFor(r, world, camera)];
+    for (const mat of [...mats, this.finalMat]) {
+      this.tri.material = mat;
+      if (mat === this.finalMat) r.setRenderTarget(null);
+      waits.push(compileFor(r, this.screen, this.flat));
+    }
+    await Promise.all(waits);
   }
 
   private draw(mat: THREE.ShaderMaterial, target: THREE.WebGLRenderTarget | null) {

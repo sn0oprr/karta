@@ -1,6 +1,6 @@
 /** The village below the terrace: white houses with blue shutters stepping down to the sea. */
 import * as THREE from 'three';
-import { Batch } from './batch';
+import { Batch, orb } from './batch';
 import { sequence, surface, tinted } from './materials';
 import { SEA_Y } from './sky';
 
@@ -141,7 +141,7 @@ export function buildVillage(): THREE.Group {
 
   const trees = new Batch();
   const cone = new THREE.ConeGeometry(1, 1, 7, 1).translate(0, 0.5, 0);
-  const ball = new THREE.IcosahedronGeometry(1, 1);
+  const ball = orb(1);
   const post = new THREE.CylinderGeometry(0.7, 1, 1, 5, 1, true).translate(0, 0.5, 0);
   const frond = tinted(new THREE.PlaneGeometry(0.34, 1.5, 1, 3), '#ffffff');
   {

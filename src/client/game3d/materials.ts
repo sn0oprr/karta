@@ -1,5 +1,6 @@
 /** Surfaces and textures shared by everything on the terrace. */
 import * as THREE from 'three';
+import { detail } from './quality';
 
 export interface SurfaceOptions extends THREE.MeshStandardMaterialParameters {
   /** Light that seeps past the edge of the shade, tinted: skin, petals, leaves. */
@@ -148,6 +149,13 @@ export function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRend
   return [c, ctx];
 }
 
+/** A canvas to draw on in `w` × `h` units, with as many pixels as this device needs. */
+export function drawing(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
+  const made = makeCanvas(w * detail.texture, h * detail.texture);
+  made[1].scale(detail.texture, detail.texture);
+  return made;
+}
+
 export function canvasTexture(
   canvas: HTMLCanvasElement,
   opts: { repeat?: [number, number]; anisotropy?: number; data?: boolean } = {},
@@ -176,37 +184,47 @@ export function sequence(seed: number): () => number {
 export function noiseField(size: number, cells: number | readonly [number, number], octaves: number, seed: number): Float32Array {
   const [across, down] = typeof cells === 'number' ? [cells, cells] : cells;
   const out = new Float32Array(size * size);
-  let amp = 1;
-  let total = 0;
+  // Where each column lies between two points of the grid; the grid's rows above and below, spread over the columns.
+  const left = new Uint16Array(size);
+  const ease = new Float32Array(size);
+  const above = new Float32Array(size);
+  const below = new Float32Array(size);
+  let amp = 1 / (2 - 2 ** (1 - octaves));
   for (let o = 0; o < octaves; o++) {
     const n = across << o;
     const m = down << o;
     const rnd = sequence(seed + o * 101 + 1);
     const grid = new Float32Array(n * m);
     for (let i = 0; i < grid.length; i++) grid[i] = rnd();
-    const step = n / size;
+    for (let x = 0; x < size; x++) {
+      const fx = (x * n) / size;
+      const t = fx - Math.floor(fx);
+      left[x] = fx;
+      ease[x] = t * t * (3 - 2 * t);
+    }
+    const spread = (row: number, into: Float32Array) => {
+      for (let x = 0; x < size; x++) {
+        const x0 = left[x]!;
+        const a = grid[row + x0]!;
+        into[x] = a + (grid[row + (x0 + 1 === n ? 0 : x0 + 1)]! - a) * ease[x]!;
+      }
+    };
+    let at = -1;
+    let i = 0;
     for (let y = 0; y < size; y++) {
       const fy = (y * m) / size;
       const y0 = Math.floor(fy);
-      const ty = fy - y0;
-      const sy = ty * ty * (3 - 2 * ty);
-      const row0 = (y0 % m) * n;
-      const row1 = ((y0 + 1) % m) * n;
-      for (let x = 0; x < size; x++) {
-        const fx = x * step;
-        const x0 = Math.floor(fx);
-        const tx = fx - x0;
-        const sx = tx * tx * (3 - 2 * tx);
-        const x1 = (x0 + 1) % n;
-        const a = grid[row0 + x0]! * (1 - sx) + grid[row0 + x1]! * sx;
-        const b = grid[row1 + x0]! * (1 - sx) + grid[row1 + x1]! * sx;
-        out[y * size + x]! += (a * (1 - sy) + b * sy) * amp;
+      if (y0 !== at) {
+        spread((y0 % m) * n, above);
+        spread(((y0 + 1) % m) * n, below);
+        at = y0;
       }
+      const t = fy - y0;
+      const k = t * t * (3 - 2 * t);
+      for (let x = 0; x < size; x++) out[i++]! += (above[x]! + (below[x]! - above[x]!) * k) * amp;
     }
-    total += amp;
     amp *= 0.5;
   }
-  for (let i = 0; i < out.length; i++) out[i]! /= total;
   return out;
 }
 
@@ -214,21 +232,25 @@ export function noiseField(size: number, cells: number | readonly [number, numbe
 export function normalMap(height: Float32Array, [w, h]: [number, number], strength: number, repeat: [number, number] = [1, 1]): THREE.DataTexture {
   const data = new Uint8Array(w * h * 4);
   for (let y = 0; y < h; y++) {
+    const row = y * w;
     const up = ((y + h - 1) % h) * w;
     const down = ((y + 1) % h) * w;
     // (Data textures start at the bottom row, canvases at the top one.)
-    const row = (h - 1 - y) * w;
+    let i = (h - 1 - y) * w * 4;
+    let l = height[row + w - 1]!;
+    let here = height[row]!;
     for (let x = 0; x < w; x++) {
-      const l = height[y * w + ((x + w - 1) % w)]!;
-      const r = height[y * w + ((x + 1) % w)]!;
+      const r = height[x + 1 < w ? row + x + 1 : row]!;
       const dx = (l - r) * strength;
       const dy = (height[down + x]! - height[up + x]!) * strength;
       const k = 127.5 / Math.sqrt(dx * dx + dy * dy + 1);
-      const i = (row + x) * 4;
       data[i] = dx * k + 127.5;
       data[i + 1] = dy * k + 127.5;
       data[i + 2] = k + 127.5;
       data[i + 3] = 255;
+      i += 4;
+      l = here;
+      here = r;
     }
   }
   const tex = new THREE.DataTexture(data, w, h, THREE.RGBAFormat);
@@ -249,6 +271,11 @@ export function heightOf(canvas: HTMLCanvasElement): Float32Array {
   const out = new Float32Array(width * height);
   for (let i = 0; i < out.length; i++) out[i] = px[i * 4]! / 255;
   return out;
+}
+
+/** Normal map of a `drawing` read as heights. (Coarser pixels lie further apart: the slopes stay the same.) */
+export function reliefOf(canvas: HTMLCanvasElement, strength: number): THREE.DataTexture {
+  return normalMap(heightOf(canvas), [canvas.width, canvas.height], strength * detail.texture);
 }
 
 let weave: { map: Float32Array; size: number } | null = null;
@@ -317,7 +344,11 @@ export function tinted(geo: THREE.BufferGeometry, color: THREE.ColorRepresentati
   const c = new THREE.Color(color);
   const n = geo.attributes.position!.count;
   const arr = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) arr.set([c.r, c.g, c.b], i * 3);
+  for (let i = 0; i < arr.length; i += 3) {
+    arr[i] = c.r;
+    arr[i + 1] = c.g;
+    arr[i + 2] = c.b;
+  }
   geo.setAttribute('color', new THREE.BufferAttribute(arr, 3));
   return geo;
 }

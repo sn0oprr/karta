@@ -8,17 +8,21 @@ import { DOOR_BLUE, WALL_HEIGHT, buildFacade, plasterMaterial } from './facade';
 import { birdcage, bistroTable, buildChair, sleepingCat } from './furniture';
 import { fringeTexture, kilimTexture } from './kilim';
 import { HAZE } from './look';
-import { canvasTexture, cloth, contactShade, glazed, heightOf, makeCanvas, noiseField, normalMap, sequence, surface, weaveNormal } from './materials';
+import { canvasTexture, cloth, contactShade, drawing, glazed, heightOf, noiseField, normalMap, sequence, surface, weaveNormal } from './materials';
 import { BOUGAINVILLEA, LEMON, type Clump, foliage, fruit, pot, swayPlants, trunk } from './planting';
+import { facets } from './sculpt';
 import { Sky } from './sky';
 import { buildVillage } from './village';
 
 export const FLOOR_Y = -5.6;
 
-/** The terrace's edge: open to the sea on the right… */
-const SEA_SIDE = { x: 0, r: 16.6 };
+/**
+ * The terrace's edge: open to the sea on the right… (The parapet runs round it between two angles, measured from the
+ * front towards the right. In front, where the players look from, there is no edge to be seen.)
+ */
+const SEA_SIDE = { x: 0, r: 16.6, from: 0.62, to: Math.PI + 0.25 };
 /** …and wider on the left, where it runs along the café. */
-const HILL_SIDE = { x: -2, r: 20 };
+const HILL_SIDE = { x: -2, r: 20, from: -Math.PI * 0.66, to: -0.35 };
 
 const CAFE = { x: -7.2, z: -11.6, turn: 0.41 };
 
@@ -30,9 +34,9 @@ function floorMaterial(tilesAcross: number): THREE.MeshStandardMaterial {
   const S = 1024;
   const n = 6;
   const s = S / n;
-  const [c, ctx] = makeCanvas(S, S);
-  const [hc, h] = makeCanvas(S, S);
-  const [rc, r] = makeCanvas(S, S);
+  const [c, ctx] = drawing(S, S);
+  const [hc, h] = drawing(S, S);
+  const [rc, r] = drawing(S, S);
   const rnd = sequence(7);
   ctx.fillStyle = '#c9b193';
   ctx.fillRect(0, 0, S, S);
@@ -124,12 +128,14 @@ function floorMaterial(tilesAcross: number): THREE.MeshStandardMaterial {
     }
   }
   const repeat: [number, number] = [tilesAcross / n, tilesAcross / n];
-  const wobble = noiseField(S / 4, 24, 3, 6);
+  // Handmade: no two tiles lie quite level.
+  const px = hc.width;
+  const wobble = noiseField(px / 4, 24, 3, 6);
   const height = heightOf(hc);
-  for (let i = 0; i < height.length; i++) height[i]! += wobble[(((i / S) | 0) >> 2) * (S / 4) + ((i % S) >> 2)]! * 0.9;
+  for (let y = 0, i = 0; y < px; y++) for (let x = 0; x < px; x++) height[i++]! += wobble[(y >> 2) * (px / 4) + (x >> 2)]! * 0.9;
   return surface('#ffffff', {
     map: canvasTexture(c, { repeat, anisotropy: 16 }),
-    normalMap: normalMap(height, [S, S], 1.6, repeat),
+    normalMap: normalMap(height, [px, px], (1.6 * px) / S, repeat),
     roughnessMap: canvasTexture(rc, { repeat, data: true }),
     roughness: 1,
   });
@@ -146,10 +152,10 @@ function railingPanel(w: number, h: number): THREE.BufferGeometry {
   for (const y of [0.16, h * 0.7]) b.add(new THREE.BoxGeometry(w, 0.075, 0.1), { at: [0, y, 0] });
   // Rings along the top band, and a pair of scrolls in every bay.
   for (const x of [-w / 3, 0, w / 3]) {
-    b.add(new THREE.TorusGeometry(h * 0.115, 0.035, 5, 14), { at: [x, h * 0.85, 0] });
+    b.add(new THREE.TorusGeometry(h * 0.115, 0.035, facets(5), facets(14)), { at: [x, h * 0.85, 0] });
     for (const m of [-1, 1]) {
       const c = h * 0.43;
-      b.add(bent([[x + m * 0.02, c - 0.34, 0], [x + m * 0.2, c - 0.26, 0], [x + m * 0.2, c + 0.0, 0], [x + m * 0.03, c, 0], [x + m * 0.2, c + 0.04, 0], [x + m * 0.2, c + 0.28, 0], [x + m * 0.02, c + 0.34, 0]], 0.03, 16, 4));
+      b.add(bent([[x + m * 0.02, c - 0.34, 0], [x + m * 0.2, c - 0.26, 0], [x + m * 0.2, c + 0.0, 0], [x + m * 0.03, c, 0], [x + m * 0.2, c + 0.04, 0], [x + m * 0.2, c + 0.28, 0], [x + m * 0.02, c + 0.34, 0]], 0.03, facets(16), 4));
     }
   }
   return b.geometry();
@@ -259,8 +265,10 @@ export class Environment {
   private floor(): THREE.Mesh {
     const s = new THREE.Shape();
     // Seen from above with z up the page: the sea side on the right, the café's side on the left.
-    s.absarc(SEA_SIDE.x, 0, SEA_SIDE.r, -Math.PI / 2, Math.PI * 0.62, false);
-    s.absarc(HILL_SIDE.x, 0, HILL_SIDE.r, Math.PI * 0.62, Math.PI * 1.5, false);
+    s.absarc(SEA_SIDE.x, 0, SEA_SIDE.r, SEA_SIDE.from - Math.PI / 2, Math.PI * 0.62, false);
+    s.absarc(HILL_SIDE.x, 0, HILL_SIDE.r, Math.PI * 0.62, HILL_SIDE.to + Math.PI * 1.5, false);
+    s.lineTo(-11, -30);
+    s.lineTo(12, -30);
     s.closePath();
     const geo = new THREE.ShapeGeometry(s, 48);
     const span = 40;
@@ -315,23 +323,21 @@ export class Environment {
     ] as const;
     const wall = new Batch();
     // (A lathe measures its angle from +z towards +x.)
-    const arc = (c: { x: number; r: number }, from: number, to: number) =>
-      wall.add(turned(profile.map(([d, y]) => [c.r + d, y] as const), Math.ceil((to - from) * 26), from, to - from), { at: [c.x, 0, 0] });
-    const sea = [0.35, Math.PI + 0.25] as const;
-    const hill = [-Math.PI * 0.66, -0.35] as const;
-    arc(SEA_SIDE, ...sea);
-    arc(HILL_SIDE, ...hill);
+    const sides = [SEA_SIDE, HILL_SIDE];
+    for (const { x, r, from, to } of sides) {
+      wall.add(turned(profile.map(([d, y]) => [r + d, y] as const), Math.ceil((to - from) * 26), from, to - from), { at: [x, 0, 0] });
+    }
     const white = wall.mesh(plasterMaterial(), { tile: 9 });
 
     const h = 1.72;
     const w = 2.3;
     const spots: THREE.Matrix4[] = [];
-    for (const [c, [from, to]] of [[SEA_SIDE, sea], [HILL_SIDE, hill]] as const) {
-      const n = Math.round(((to - from) * c.r) / w);
+    for (const { x, r, from, to } of sides) {
+      const n = Math.round(((to - from) * r) / w);
       for (let i = 0; i < n; i++) {
         const a = from + ((i + 0.5) / n) * (to - from);
         const m = new THREE.Matrix4().makeRotationY(a);
-        m.setPosition(c.x + Math.sin(a) * c.r, 1.2, Math.cos(a) * c.r);
+        m.setPosition(x + Math.sin(a) * r, 1.2, Math.cos(a) * r);
         spots.push(m);
       }
     }
@@ -341,8 +347,9 @@ export class Environment {
     rails.computeBoundingSphere();
     rails.receiveShadow = true;
     const hand = new Batch();
-    for (const [c, [from, to]] of [[SEA_SIDE, sea], [HILL_SIDE, hill]] as const) {
-      hand.add(new THREE.TorusGeometry(c.r, 0.1, 8, Math.ceil((to - from) * 30), to - from).rotateX(Math.PI / 2).rotateY(from - Math.PI / 2 + 0), { at: [c.x, 1.2 + h, 0], scale: [1, 0.8, 1] });
+    for (const { x, r, from, to } of sides) {
+      // (A torus is drawn from +x towards +y, which ends up running the other way round.)
+      hand.add(new THREE.TorusGeometry(r, 0.1, 8, Math.ceil((to - from) * 30), to - from).rotateX(Math.PI / 2).rotateY(to - Math.PI / 2), { at: [x, 1.2 + h, 0], scale: [1, 0.8, 1] });
     }
     return [white, rails, hand.mesh(paint, { cast: false })];
   }

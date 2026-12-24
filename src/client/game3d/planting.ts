@@ -1,7 +1,8 @@
 /** Everything that grows on the terrace: masses of small leaves and petals, drawn as instances. */
 import * as THREE from 'three';
-import { Batch, bent, turned } from './batch';
+import { Batch, bent, orb, turned } from './batch';
 import { canvasTexture, contactShade, glazed, makeCanvas, sequence, surface } from './materials';
+import { detail } from './quality';
 
 /** A rounded mass of leaves. */
 export interface Clump {
@@ -113,15 +114,20 @@ export function foliage(f: Foliage): THREE.Group {
 
   const scatter = (geo: THREE.BufferGeometry, mat: THREE.Material, colors: string[], dense: number, out: number, flowers: boolean) => {
     const palette = colors.map((c) => new THREE.Color(c));
-    const spots: { m: THREE.Matrix4; c: THREE.Color }[] = [];
+    const counts = areas.map((area) => Math.round(area * dense * detail.leaves));
+    const most = counts.reduce((sum, n) => sum + n, 0);
+    const places = new Float32Array(most * 16);
+    const tints = new Float32Array(most * 3);
+    let grown = 0;
+    const m = new THREE.Matrix4();
+    const scale = new THREE.Vector3();
     const u = new THREE.Vector3();
     const n = new THREE.Vector3();
     const p = new THREE.Vector3();
     const q = new THREE.Quaternion();
     const spin = new THREE.Quaternion();
     f.clumps.forEach((clump, k) => {
-      const count = Math.round(areas[k]! * dense);
-      for (let i = 0; i < count; i++) {
+      for (let i = 0; i < counts[k]!; i++) {
         u.set(rnd() * 2 - 1, rnd() * 2 - 1, rnd() * 2 - 1);
         if (u.lengthSq() > 1 || u.lengthSq() < 0.01) {
           i--;
@@ -147,25 +153,26 @@ export function foliage(f: Foliage): THREE.Group {
         n.y += (rnd() - 0.5) * 1.1 - (flowers ? 0 : 0.35);
         n.z += (rnd() - 0.5) * 1.1;
         q.setFromUnitVectors(UP, n.normalize()).multiply(spin.setFromAxisAngle(UP, rnd() * Math.PI * 2));
-        const size = 0.72 + rnd() * 0.55;
+        const size = (0.72 + rnd() * 0.55) / Math.sqrt(detail.leaves);
         // Darker deep inside and underneath.
         const light = THREE.MathUtils.clamp(0.62 + (depth - 0.86) * 1.5 + u.y * 0.22, 0.42, 1);
-        const c = palette[Math.floor(rnd() * palette.length)]!.clone().multiplyScalar(light);
-        spots.push({ m: new THREE.Matrix4().compose(p, q, new THREE.Vector3(size, size, size)), c });
+        const c = palette[Math.floor(rnd() * palette.length)]!;
+        m.compose(p, q, scale.setScalar(size)).toArray(places, grown * 16);
+        tints.set([c.r * light, c.g * light, c.b * light], grown * 3);
+        grown++;
       }
     });
-    const mesh = new THREE.InstancedMesh(geo, mat, spots.length);
-    spots.forEach(({ m, c }, i) => {
-      mesh.setMatrixAt(i, m);
-      mesh.setColorAt(i, c);
-    });
+    const mesh = new THREE.InstancedMesh(geo, mat, 0);
+    mesh.instanceMatrix = new THREE.InstancedBufferAttribute(places.slice(0, grown * 16), 16);
+    mesh.instanceColor = new THREE.InstancedBufferAttribute(tints.slice(0, grown * 3), 3);
+    mesh.count = grown;
     mesh.computeBoundingSphere();
     mesh.receiveShadow = true;
     g.add(mesh);
   };
 
   for (const { at, r } of f.clumps) {
-    core.add(new THREE.IcosahedronGeometry(1, 2), { at, scale: [r[0] * 0.86, r[1] * 0.86, r[2] * 0.86] }, f.core);
+    core.add(orb(2), { at, scale: [r[0] * 0.86, r[1] * 0.86, r[2] * 0.86] }, f.core);
   }
   g.add(core.mesh(coreMaterial(), { tile: 2.4 }));
   scatter(leafGeometry(f.leaf.length, f.leaf.width, f.leaf.width * 0.22, f.leaf.length * 0.1), leafMaterial('#5f7a14', 0.62), f.leaf.colors, f.leaf.dense, 1, false);

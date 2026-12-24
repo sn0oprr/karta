@@ -54,6 +54,59 @@ export function tapered(points: readonly (readonly [number, number, number])[], 
   return geo;
 }
 
+/** A box with rounded edges. (three.js has one that keeps the corners of every triangle apart: four times the points.) */
+export function roundedBox(width: number, height: number, depth: number, radius: number, segments = 2): THREE.BufferGeometry {
+  const n = segments * 2 + 1;
+  const geo = new THREE.BoxGeometry(1, 1, 1, n, n, n);
+  const r = Math.min(width / 2, height / 2, depth / 2, radius);
+  const flat = [width / 2 - r, height / 2 - r, depth / 2 - r];
+  const pos = geo.attributes.position!.array;
+  const nor = geo.attributes.normal!.array;
+  for (let i = 0; i < pos.length; i += 3) {
+    // The grid round each corner of the box becomes an eighth of a ball, and the last strip the flat side.
+    v.fromArray(pos, i);
+    s.set(Math.sign(v.x), Math.sign(v.y), Math.sign(v.z));
+    v.addScaledVector(s, -0.5 / n).normalize();
+    for (let k = 0; k < 3; k++) {
+      nor[i + k] = v.getComponent(k);
+      pos[i + k] = flat[k]! * s.getComponent(k) + v.getComponent(k) * r;
+    }
+  }
+  return geo;
+}
+
+/** A ball of radius 1 made of even triangles, which share their points. */
+export function orb(detail: number): THREE.BufferGeometry {
+  const loose = new THREE.IcosahedronGeometry(1, detail).attributes.position!.array;
+  const known = new Map<string, number>();
+  const points: number[] = [];
+  const index: number[] = [];
+  for (let i = 0; i < loose.length; i += 3) {
+    const p = [loose[i]!, loose[i + 1]!, loose[i + 2]!];
+    const key = p.map((x) => Math.round(x * 1000)).join();
+    if (!known.has(key)) {
+      known.set(key, points.length / 3);
+      points.push(...p);
+    }
+    index.push(known.get(key)!);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(points, 3));
+  geo.setIndex(index);
+  return geo;
+}
+
+/** Colours read so far (the same few come up thousands of times). */
+const colors = new Map<string, THREE.Color>();
+
+function toColor(c: THREE.ColorRepresentation): THREE.Color {
+  if (typeof c !== 'string') return new THREE.Color(c);
+  let known = colors.get(c);
+  if (!known) colors.set(c, (known = new THREE.Color(c)));
+  return known;
+}
+
 interface Part {
   geo: THREE.BufferGeometry;
   matrix: THREE.Matrix4;
@@ -73,7 +126,7 @@ export class Batch {
 
   add(geo: THREE.BufferGeometry, p: Placement | THREE.Matrix4 = {}, color: THREE.ColorRepresentation = '#ffffff'): this {
     const local = p instanceof THREE.Matrix4 ? p : placement(p);
-    this.parts.push({ geo, matrix: this.base.clone().multiply(local), color: new THREE.Color(color) });
+    this.parts.push({ geo, matrix: this.base.clone().multiply(local), color: toColor(color) });
     return this;
   }
 
@@ -102,44 +155,57 @@ export class Batch {
     const nm = new THREE.Matrix3();
     let at = 0;
     let ix = 0;
+    // (Plain sums on the arrays: the terrace has some hundred thousand of these points to place at start-up.)
     for (const { geo, matrix, color } of this.parts) {
-      const p = geo.attributes.position!;
-      const n = geo.attributes.normal!;
-      const t = geo.attributes.uv;
-      const own = geo.attributes.color;
-      nm.getNormalMatrix(matrix);
-      const flipped = matrix.determinant() < 0;
-      for (let i = 0; i < p.count; i++) {
-        const k = at + i;
-        v.fromBufferAttribute(p, i).applyMatrix4(matrix).toArray(pos, k * 3);
-        s.fromBufferAttribute(n, i).applyMatrix3(nm).normalize().toArray(nor, k * 3);
-        color.toArray(col, k * 3);
-        if (own) {
-          col[k * 3]! *= own.getX(i);
-          col[k * 3 + 1]! *= own.getY(i);
-          col[k * 3 + 2]! *= own.getZ(i);
-        }
+      const p = geo.attributes.position!.array;
+      const n = geo.attributes.normal!.array;
+      const t = geo.attributes.uv?.array;
+      const own = geo.attributes.color?.array;
+      const points = p.length / 3;
+      const m = matrix.elements;
+      const w = nm.getNormalMatrix(matrix).elements;
+      for (let i = 0; i < points; i++) {
+        const a = i * 3;
+        const k = (at + i) * 3;
+        const x = m[0]! * p[a]! + m[4]! * p[a + 1]! + m[8]! * p[a + 2]! + m[12]!;
+        const y = m[1]! * p[a]! + m[5]! * p[a + 1]! + m[9]! * p[a + 2]! + m[13]!;
+        const z = m[2]! * p[a]! + m[6]! * p[a + 1]! + m[10]! * p[a + 2]! + m[14]!;
+        pos[k] = x;
+        pos[k + 1] = y;
+        pos[k + 2] = z;
+        const nx = w[0]! * n[a]! + w[3]! * n[a + 1]! + w[6]! * n[a + 2]!;
+        const ny = w[1]! * n[a]! + w[4]! * n[a + 1]! + w[7]! * n[a + 2]!;
+        const nz = w[2]! * n[a]! + w[5]! * n[a + 1]! + w[8]! * n[a + 2]!;
+        const unit = 1 / (Math.sqrt(nx * nx + ny * ny + nz * nz) || 1);
+        nor[k] = nx * unit;
+        nor[k + 1] = ny * unit;
+        nor[k + 2] = nz * unit;
+        col[k] = own ? color.r * own[a]! : color.r;
+        col[k + 1] = own ? color.g * own[a + 1]! : color.g;
+        col[k + 2] = own ? color.b * own[a + 2]! : color.b;
+        const u = (at + i) * 2;
         if (tile > 0) {
-          const ax = Math.abs(s.x);
-          const ay = Math.abs(s.y);
-          const az = Math.abs(s.z);
-          uv[k * 2] = (ay > ax && ay > az ? v.x : az > ax ? v.x : v.z) / tile;
-          uv[k * 2 + 1] = (ay > ax && ay > az ? v.z : v.y) / tile;
+          const ax = Math.abs(nx);
+          const ay = Math.abs(ny);
+          const az = Math.abs(nz);
+          const level = ay > ax && ay > az;
+          uv[u] = (level || az > ax ? x : z) / tile;
+          uv[u + 1] = (level ? z : y) / tile;
         } else if (t) {
-          uv[k * 2] = t.getX(i);
-          uv[k * 2 + 1] = t.getY(i);
+          uv[u] = t[i * 2]!;
+          uv[u + 1] = t[i * 2 + 1]!;
         }
       }
-      const m = geo.index ? geo.index.count : p.count;
-      for (let i = 0; i < m; i += 3) {
-        const a = geo.index ? geo.index.getX(i) : i;
-        const b = geo.index ? geo.index.getX(i + 1) : i + 1;
-        const c = geo.index ? geo.index.getX(i + 2) : i + 2;
-        index[ix++] = at + a;
-        index[ix++] = at + (flipped ? c : b);
-        index[ix++] = at + (flipped ? b : c);
+      // Mirrored parts have their triangles turned back over.
+      const [second, third] = matrix.determinant() < 0 ? [2, 1] : [1, 2];
+      const own3 = geo.index?.array;
+      const corners = own3 ? own3.length : points;
+      for (let i = 0; i < corners; i += 3) {
+        index[ix++] = at + (own3 ? own3[i]! : i);
+        index[ix++] = at + (own3 ? own3[i + second]! : i + second);
+        index[ix++] = at + (own3 ? own3[i + third]! : i + third);
       }
-      at += p.count;
+      at += points;
     }
     const out = new THREE.BufferGeometry();
     out.setAttribute('position', new THREE.BufferAttribute(pos, 3));

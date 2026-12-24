@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import { type Batch, tapered } from './batch';
 import { CHAIR_FLOOR } from './furniture';
-import { bell, grid, mix, smoothstep } from './sculpt';
+import { bell, facets, grid, mix, smoothstep } from './sculpt';
 
 /** Height, half-width and half-depth of a body of normal build, from the hem to the neck. */
 const OUTLINE = [
@@ -95,7 +95,7 @@ export class Figure {
 
   /** The torso, creased where a sitting body creases its clothes (`creases` 0: bare, or stretched tight). */
   torso(creases = 1, sculpt?: (a: number, y: number, tint: THREE.Color) => number): THREE.BufferGeometry {
-    return grid(60, 40, true, (u, v, p, tint) => {
+    return grid(facets(60), facets(40), true, (u, v, p, tint) => {
       const a = (u - 0.75) * Math.PI * 2;
       const y = this.height(v);
       const side = Math.abs(Math.sin(a));
@@ -147,7 +147,8 @@ interface Limb {
 
 /** A tube with a cross-section of its own along a path that runs mostly in the YZ plane. */
 export function limb(curve: THREE.Curve<THREE.Vector3>, o: Limb): THREE.BufferGeometry {
-  const { from = 0, to = 1, cols = 16, rows = 18, wide = 1 } = o;
+  const { from = 0, to = 1, rows = 18, wide = 1 } = o;
+  const cols = facets(o.cols ?? 16);
   const c = new THREE.Vector3();
   const along = new THREE.Vector3();
   const side = new THREE.Vector3();

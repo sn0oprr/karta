@@ -4,9 +4,8 @@
  * Built with the wall standing on y = 0 along x, facing +z.
  */
 import * as THREE from 'three';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { Batch, bent, turned } from './batch';
-import { BRASS, canvasTexture, glazed, heightOf, makeCanvas, metal, noiseField, normalMap, sequence, solid, surface } from './materials';
+import { Batch, bent, roundedBox, turned } from './batch';
+import { BRASS, canvasTexture, drawing, glazed, makeCanvas, metal, noiseField, normalMap, reliefOf, sequence, solid, surface } from './materials';
 import { BOUGAINVILLEA, type Clump, foliage } from './planting';
 
 const LEFT = -17;
@@ -58,8 +57,8 @@ function doorway(shape: THREE.Shape | THREE.Path, grow = 0) {
 function doorMaterial(): THREE.MeshStandardMaterial {
   const W = 512;
   const H = 1024;
-  const [c, ctx] = makeCanvas(W, H);
-  const [hc, h] = makeCanvas(W, H);
+  const [c, ctx] = drawing(W, H);
+  const [hc, h] = drawing(W, H);
   const rnd = sequence(9);
   ctx.fillStyle = DOOR_BLUE;
   ctx.fillRect(0, 0, W, H);
@@ -142,7 +141,7 @@ function doorMaterial(): THREE.MeshStandardMaterial {
   stud(W / 2, 200, 12);
   return surface('#ffffff', {
     map: canvasTexture(c),
-    normalMap: normalMap(heightOf(hc), [W, H], 3),
+    normalMap: reliefOf(hc, 3),
     roughness: 0.52,
   });
 }
@@ -162,7 +161,7 @@ function fitUv(geo: THREE.BufferGeometry): THREE.BufferGeometry {
 }
 
 function box(w: number, h: number, d: number, r = 0.08): THREE.BufferGeometry {
-  return new RoundedBoxGeometry(w, h, d, 2, Math.min(r, w / 2.01, h / 2.01, d / 2.01));
+  return roundedBox(w, h, d, Math.min(r, w / 2.01, h / 2.01, d / 2.01));
 }
 
 /** One stone of an arch, `a0`…`a1` around the origin. */
@@ -339,8 +338,8 @@ function balcony(): THREE.Group {
   const w = 6;
   const h = 4.6;
   const d = 1.9;
-  const [c, ctx] = makeCanvas(512, 384);
-  const [hc, hx] = makeCanvas(512, 384);
+  const [c, ctx] = drawing(512, 384);
+  const [hc, hx] = drawing(512, 384);
   ctx.fillStyle = '#0d2a55';
   ctx.fillRect(0, 0, 512, 384);
   hx.fillStyle = '#000';
@@ -382,7 +381,7 @@ function balcony(): THREE.Group {
       hx.fillRect(i * 128 + 30, y + 10, 68, t - 20);
     }
   }
-  const wood = surface('#ffffff', { map: canvasTexture(c), normalMap: normalMap(heightOf(hc), [512, 384], 2.2), roughness: 0.55 });
+  const wood = surface('#ffffff', { map: canvasTexture(c), normalMap: reliefOf(hc, 2.2), roughness: 0.55 });
   const body = solid(new THREE.BoxGeometry(w, h, d), wood);
   body.position.set(WINDOW.x, 13.3, d / 2 - 0.05);
   g.add(body);

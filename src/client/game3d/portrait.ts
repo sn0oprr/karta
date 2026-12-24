@@ -12,6 +12,7 @@ import { FLOOR_Y } from './environment';
 import { bistroTable } from './furniture';
 import { Smoke } from './fx';
 import { addLightRig, castShadows, environmentMap, setupRenderer } from './look';
+import { compileFor } from './shaders';
 
 /** Square render size in pixels (pictures are copied out with their longer side at THUMB). */
 const SIZE = 512;
@@ -24,10 +25,19 @@ export interface Persona {
   drink: DrinkId;
 }
 
+/** What a picture is taken of. */
+interface Sitter {
+  root: THREE.Object3D;
+  frame: (cam: THREE.PerspectiveCamera) => void;
+  /** Cuts the empty margins off, so that a tall bottle and a wide cup both fill their tile. */
+  trim?: boolean;
+  dispose: () => void;
+}
+
 interface Job {
   /** Whose picture it is, whatever they wear. */
   subject: string;
-  draw: () => string | null;
+  pose: () => Sitter;
   waiting: HTMLImageElement[];
 }
 
@@ -48,11 +58,15 @@ export class PortraitStudio {
   /** The last picture drawn of each subject: it stands in until a new one is ready. */
   private latest = new Map<string, string>();
   private jobs = new Map<string, Job>();
-  private smoke: Smoke;
+  /** A picture is being taken. */
+  private taking = false;
+  private smoke = new Smoke(this.liveScene, 40);
   private persona: Persona | null = null;
   private avatar: Avatar | null = null;
   private drink: DrinkProp | null = null;
   private avatarKey = '';
+  /** The live preview: `new` until its shaders are asked for, `ready` once they are there. */
+  private live: 'new' | 'compiling' | 'ready' = 'new';
   private nextIdleSip = 5;
   private sipping = false;
   /** Plays a sip sound (resolves with its length in seconds once it starts). */
@@ -62,18 +76,11 @@ export class PortraitStudio {
     this.canvas = document.createElement('canvas');
     this.canvas.className = 'cafe-canvas';
     this.canvas.width = this.canvas.height = SIZE;
-    lights(this.thumbScene, 5);
-    lights(this.liveScene, 7);
-    this.smoke = new Smoke(this.liveScene, 40);
-    // A little café table in front of you, its top at y = 0.
-    const table = bistroTable();
-    table.scale.setScalar(1.2);
-    table.position.set(-0.9, -4.26 * 1.2, -3.4);
-    this.liveScene.add(table);
     this.liveCamera.position.set(-3.6, 4.5, -11.6);
     this.liveCamera.lookAt(-0.85, 1.72, -0.6);
   }
 
+  /** The renderer, made when the first picture is due: the start of the game does not wait for it. */
   private gl(): THREE.WebGLRenderer | null {
     if (this.renderer || this.failed) return this.renderer;
     try {
@@ -83,6 +90,13 @@ export class PortraitStudio {
       r.setClearColor(0x000000, 0);
       setupRenderer(r, true);
       this.thumbScene.environment = this.liveScene.environment = environmentMap(r);
+      lights(this.thumbScene, 5);
+      lights(this.liveScene, 7);
+      // A little café table in front of you, its top at y = 0.
+      const table = bistroTable();
+      table.scale.setScalar(1.2);
+      table.position.set(-0.9, -4.26 * 1.2, -3.4);
+      this.liveScene.add(table);
       this.renderer = r;
     } catch {
       this.failed = true;
@@ -90,16 +104,12 @@ export class PortraitStudio {
     return this.renderer;
   }
 
-  /**
-   * Renders `obj` framed by `frame` and returns it as an image URL (null without WebGL). `trim` cuts
-   * the empty margins off, so that a tall bottle and a wide cup both fill their tile.
-   */
-  private snapshot(obj: THREE.Object3D, frame: (cam: THREE.PerspectiveCamera) => void, trim = false): string | null {
-    const r = this.gl();
-    if (!r) return null;
-    this.thumbScene.add(obj);
+  /** Takes the picture and returns it as an image URL. */
+  private async snapshot(r: THREE.WebGLRenderer, { root, frame, trim, dispose }: Sitter): Promise<string> {
+    this.thumbScene.add(root);
     frame(this.camera);
     this.camera.updateProjectionMatrix();
+    await compileFor(r, this.thumbScene, this.camera);
     r.render(this.thumbScene, this.camera);
     const { x, y, w, h } = trim ? this.painted(r) : { x: 0, y: 0, w: SIZE, h: SIZE };
     const scale = THUMB / Math.max(w, h);
@@ -108,9 +118,11 @@ export class PortraitStudio {
     const ctx = this.copy.getContext('2d')!;
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(this.canvas, x, y, w, h, 0, 0, this.copy.width, this.copy.height);
-    this.thumbScene.remove(obj);
+    this.thumbScene.remove(root);
+    dispose();
     // Put the live preview back before the browser shows the canvas.
-    if (this.visible()) this.renderLive();
+    if (this.live === 'ready' && this.visible()) r.render(this.liveScene, this.liveCamera);
+    else r.clear();
     return this.copy.toDataURL('image/png');
   }
 
@@ -133,13 +145,12 @@ export class PortraitStudio {
   }
 
   /**
-   * An image that shows `subject` as soon as its picture has been drawn. Characters take a moment to
-   * build, so they are drawn one per frame: opening the menu, or trying on another shirt, never
-   * stutters.
+   * An image that shows `subject` as soon as its picture has been taken. Characters take a moment to
+   * build, so they are taken one by one: opening the menu, or trying on another shirt, never stutters.
    */
-  private picture(key: string, subject: string, draw: () => string | null): HTMLImageElement | null {
+  private picture(key: string, subject: string, pose: () => Sitter): HTMLImageElement | null {
     const known = this.urls.get(key);
-    if (!known && !this.gl()) return null;
+    if (!known && this.failed) return null;
     const img = new Image();
     img.alt = '';
     const src = known ?? this.latest.get(subject);
@@ -147,22 +158,34 @@ export class PortraitStudio {
     if (known) return img;
     const job = this.jobs.get(key);
     if (job) job.waiting.push(img);
-    else this.jobs.set(key, { subject, draw, waiting: [img] });
+    else this.jobs.set(key, { subject, pose, waiting: [img] });
     return img;
   }
 
-  /** Draws the next picture somebody is looking at. */
-  private work() {
+  /** Takes the next picture somebody is looking at. */
+  private async work() {
+    if (this.taking) return;
     for (const [key, job] of this.jobs) {
       job.waiting = job.waiting.filter((img) => img.isConnected);
       if (!job.waiting.length) this.jobs.delete(key);
       else if (job.waiting.some((img) => img.offsetParent)) {
-        this.jobs.delete(key);
-        const url = job.draw();
-        if (!url) return;
-        this.urls.set(key, url);
-        this.latest.set(job.subject, url);
-        for (const img of job.waiting) img.src = url;
+        const r = this.gl();
+        if (!r) {
+          // (Whoever asks from now on gets no picture, and shows something else.)
+          for (const { waiting } of this.jobs.values()) for (const img of waiting) img.remove();
+          this.jobs.clear();
+          return;
+        }
+        this.taking = true;
+        try {
+          const url = await this.snapshot(r, job.pose());
+          this.urls.set(key, url);
+          this.latest.set(job.subject, url);
+          for (const img of job.waiting) img.src = url;
+        } finally {
+          this.jobs.delete(key);
+          this.taking = false;
+        }
         return;
       }
     }
@@ -180,13 +203,15 @@ export class PortraitStudio {
       const av = new Avatar({ character, skin, color: AVATAR_COLORS[color] ?? AVATAR_COLORS[0], chair: false });
       av.root.rotation.y = 0.3;
       av.update(0, 0);
-      const url = this.snapshot(av.root, (cam) => {
-        cam.fov = 24;
-        cam.position.set(1.2, 2.9, -8.9);
-        cam.lookAt(0, 2.42, 0);
-      });
-      av.dispose();
-      return url;
+      return {
+        root: av.root,
+        frame: (cam) => {
+          cam.fov = 24;
+          cam.position.set(1.2, 2.9, -8.9);
+          cam.lookAt(0, 2.42, 0);
+        },
+        dispose: () => av.dispose(),
+      };
     });
   }
 
@@ -201,16 +226,20 @@ export class PortraitStudio {
       const box = new THREE.Box3().setFromObject(prop.root);
       const centre = box.getCenter(new THREE.Vector3());
       const size = box.getSize(new THREE.Vector3());
-      const frame = (cam: THREE.PerspectiveCamera) => {
-        cam.fov = 24;
-        const dist = (Math.max(size.x, size.y, size.z) * 0.56) / Math.tan(THREE.MathUtils.degToRad(12));
-        cam.position.set(centre.x, centre.y + dist * 0.36, centre.z - dist);
-        cam.lookAt(centre);
+      return {
+        root: prop.root,
+        trim: true,
+        frame: (cam) => {
+          cam.fov = 24;
+          const dist = (Math.max(size.x, size.y, size.z) * 0.56) / Math.tan(THREE.MathUtils.degToRad(12));
+          cam.position.set(centre.x, centre.y + dist * 0.36, centre.z - dist);
+          cam.lookAt(centre);
+        },
+        dispose: () => {
+          prop.root.add(prop.hit);
+          prop.dispose();
+        },
       };
-      const url = this.snapshot(prop.root, frame, true);
-      prop.root.add(prop.hit);
-      prop.dispose();
-      return url;
     });
   }
 
@@ -229,6 +258,7 @@ export class PortraitStudio {
       this.avatar.root.rotation.y = 0.12;
       this.avatarKey = key;
       this.liveScene.add(this.avatar.root);
+      this.live = 'new';
     }
     this.avatar.setColor(AVATAR_COLORS[p.color] ?? AVATAR_COLORS[0]);
     if (!this.drink || this.drink.kind !== p.drink) {
@@ -244,6 +274,7 @@ export class PortraitStudio {
       }
       this.liveScene.add(d.root);
       this.drink = d;
+      this.live = 'new';
       if (prev && prev.drink !== p.drink) void this.sip(true);
     }
   }
@@ -272,20 +303,23 @@ export class PortraitStudio {
     }
   }
 
-  private renderLive() {
-    const r = this.gl();
-    if (r) r.render(this.liveScene, this.liveCamera);
-  }
-
-  /** Called every frame by the main loop: draws a waiting picture, and the preview while it is on screen. */
+  /** Called every frame by the main loop: takes a waiting picture, and draws the preview while it is on screen. */
   frame(dt: number, time: number) {
-    this.work();
+    void this.work();
     if (!this.persona || !this.visible()) return;
+    const r = this.gl();
+    if (!r) return;
+    if (this.live === 'new') {
+      this.live = 'compiling';
+      void compileFor(r, this.liveScene, this.liveCamera).then(() => {
+        if (this.live === 'compiling') this.live = 'ready';
+      });
+    }
     this.avatar?.update(dt, time);
     this.drink?.update(dt, time, this.smoke);
     this.smoke.update(dt);
     this.nextIdleSip -= dt;
     if (this.nextIdleSip <= 0) void this.sip(false);
-    this.renderLive();
+    if (this.live === 'ready') r.render(this.liveScene, this.liveCamera);
   }
 }

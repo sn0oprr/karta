@@ -148,7 +148,8 @@ class App {
       this.cafeSlot,
     );
     this.stage.onFrame((dt, t) => {
-      this.studio.frame(dt, t);
+      // (The menus' pictures come after the terrace's own.)
+      if (!this.stage.preparing) this.studio.frame(dt, t);
       this.env.update(t);
       this.voice.updateLevels();
       this.tags.levels = this.voice.levels;
@@ -616,6 +617,7 @@ async function boot() {
   app.warmCards(makeDeck().map((c) => c.id));
   (window as unknown as { karta: App }).karta = app;
   // The splash of index.html lifts once the terrace has been drawn.
+  await app.stage.prepare();
   requestAnimationFrame(() => requestAnimationFrame(() => splash?.classList.add('gone')));
   setTimeout(() => splash?.remove(), 1600);
 }

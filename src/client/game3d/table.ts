@@ -3,6 +3,8 @@ import * as THREE from 'three';
 import { Batch, tapered, turned } from './batch';
 import { FLOOR_Y } from './environment';
 import { BRASS, canvasTexture, cloth, glazed, makeCanvas, metal, noiseField, normalMap, sequence, surface } from './materials';
+import { detail } from './quality';
+import { mix } from './sculpt';
 
 /** Half the side of the green felt (the playing surface), as seen inside the frame. */
 export const FELT_HALF = 5.0;
@@ -47,47 +49,65 @@ let walnutMaps: { map: THREE.Texture; normalMap: THREE.Texture; roughnessMap: TH
 /** Walnut, seen as sawn: long bands of early and late wood, with fine pores along the grain. */
 function walnutTextures() {
   if (walnutMaps) return walnutMaps;
-  const W = 1024;
-  const H = 512;
+  const W = 1024 * detail.texture;
+  const H = W / 2;
+  /** Drawn in units of 1/1024 of the width: one pixel. */
+  const px = 1024 / W;
   const F = 256;
   const drift = noiseField(F, 2, 3, 21);
   const fibre = noiseField(F, 16, 2, 77);
-  const sample = (f: Float32Array, x: number, y: number) => {
-    const x0 = Math.floor(x);
-    const t = x - x0;
-    const row = (Math.floor(y) & (F - 1)) * F;
-    return f[row + (x0 & (F - 1))]! * (1 - t) + f[row + ((x0 + 1) & (F - 1))]! * t;
+  /** Reads a noise line by line, each of its points `zoom` units from the next, from the `shift`th on. */
+  const stretched = (f: Float32Array, zoom: number, shift: number) => {
+    const line = new Float32Array(W);
+    return (y: number) => {
+      const row = (Math.floor(y) & (F - 1)) * F;
+      for (let x = 0; x < W; x++) {
+        const at = (x * px) / zoom + shift;
+        const x0 = at | 0;
+        const a = f[row + (x0 & (F - 1))]!;
+        line[x] = a + (f[row + ((x0 + 1) & (F - 1))]! - a) * (at - x0);
+      }
+      return line;
+    };
   };
+  const lines = { sweep: stretched(drift, 4, 0), sway: stretched(drift, 2, 90), pore: stretched(fibre, 4, 0), fine: stretched(fibre, 2, 31) };
+  // Each year's growth darkens slowly and ends abruptly.
+  const year = Float32Array.from({ length: 1024 }, (_, i) => Math.pow(i / 1024, 2.6) * (1 - Math.max(0, i / 1024 - 0.94) / 0.06));
+  const [light, mid, dark] = [[156, 98, 56], [116, 66, 36], [62, 32, 19]] as const;
+  const [r, g, b] = [0, 1, 2].map((ch) =>
+    Float32Array.from({ length: 256 }, (_, i) => (i < 128 ? mix(light[ch]!, mid[ch]!, i / 127.5) : mix(mid[ch]!, dark[ch]!, i / 127.5 - 1))),
+  ) as [Float32Array, Float32Array, Float32Array];
   const [c, ctx] = makeCanvas(W, H);
   const [rc, rx] = makeCanvas(W, H);
   const img = ctx.createImageData(W, H);
   const gloss = rx.createImageData(W, H);
   const height = new Float32Array(W * H);
-  const light = [156, 98, 56];
-  const mid = [116, 66, 36];
-  const dark = [62, 32, 19];
-  for (let y = 0; y < H; y++) {
-    for (let x = 0; x < W; x++) {
-      const bend = sample(drift, x / 4, y / 2) * 2.6 + sample(drift, x / 2 + 90, y / 2 + 40) * 0.5;
-      const band = (((y / H) * 5 + bend) % 1 + 1) % 1;
-      // Each year's growth darkens slowly and ends abruptly.
-      const late = Math.pow(band, 2.6) * (1 - Math.max(0, band - 0.94) / 0.06);
-      const pore = sample(fibre, x / 4, y * 6);
-      const pore2 = sample(fibre, x / 2 + 31, y * 11 + 7);
-      const k = Math.min(1, Math.max(0, late * 0.72 + (pore - 0.5) * 0.7 + (pore2 - 0.5) * 0.45 + 0.22));
-      const i = (y * W + x) * 4;
-      for (let ch = 0; ch < 3; ch++) img.data[i + ch] = k < 0.5 ? light[ch]! + (mid[ch]! - light[ch]!) * k * 2 : mid[ch]! + (dark[ch]! - mid[ch]!) * (k - 0.5) * 2;
+  for (let y = 0, at = 0; y < H; y++) {
+    const v = y * px;
+    const sweep = lines.sweep(v / 2);
+    const sway = lines.sway(v / 2 + 40);
+    const pore = lines.pore(v * 6);
+    const fine = lines.fine(v * 11 + 7);
+    for (let x = 0; x < W; x++, at++) {
+      const band = (y / H) * 5 + sweep[x]! * 2.6 + sway[x]! * 0.5;
+      const late = year[((band - Math.floor(band)) * 1024) | 0]!;
+      const k = Math.min(1, Math.max(0, late * 0.72 + (pore[x]! - 0.5) * 0.7 + (fine[x]! - 0.5) * 0.45 + 0.22));
+      const shade = (k * 255) | 0;
+      const i = at * 4;
+      img.data[i] = r[shade]!;
+      img.data[i + 1] = g[shade]!;
+      img.data[i + 2] = b[shade]!;
       img.data[i + 3] = 255;
       gloss.data[i + 1] = 84 + k * 70;
       gloss.data[i + 3] = 255;
-      height[y * W + x] = -Math.max(0, pore2 - 0.55) * 1.4 - late * 0.12;
+      height[at] = -Math.max(0, fine[x]! - 0.55) * 1.4 - late * 0.12;
     }
   }
   ctx.putImageData(img, 0, 0);
   rx.putImageData(gloss, 0, 0);
   walnutMaps = {
     map: canvasTexture(c, { repeat: [1, 1] }),
-    normalMap: normalMap(height, [W, H], 1.1),
+    normalMap: normalMap(height, [W, H], 1.1 / px),
     roughnessMap: canvasTexture(rc, { repeat: [1, 1], data: true }),
   };
   return walnutMaps;
@@ -160,7 +180,7 @@ function starPath(ctx: CanvasRenderingContext2D, r: number, inner = 0.765) {
  * mirroring makes the rest.
  */
 function feltTexture(half: number): THREE.CanvasTexture {
-  const S = 1024;
+  const S = 1024 * detail.texture;
   const [c, ctx] = makeCanvas(S, S);
   const px = S / half;
   // Work in table units: the table's centre is the canvas's top right corner.
@@ -213,8 +233,8 @@ function feltTexture(half: number): THREE.CanvasTexture {
   const thread = (width: number, color: string) => {
     ctx.save();
     ctx.shadowColor = 'rgba(4, 30, 15, 0.7)';
-    ctx.shadowBlur = 5;
-    ctx.shadowOffsetY = 2;
+    ctx.shadowBlur = 5 * detail.texture;
+    ctx.shadowOffsetY = 2 * detail.texture;
     ctx.strokeStyle = color;
     ctx.lineWidth = width;
     ctx.stroke();
@@ -242,8 +262,8 @@ function feltTexture(half: number): THREE.CanvasTexture {
       starPath(ctx, i % 2 ? 0.055 : 0.098, 0.6);
       ctx.fillStyle = i % 2 ? '#f1e3bd' : '#e2b863';
       ctx.shadowColor = 'rgba(4, 30, 15, 0.7)';
-      ctx.shadowBlur = 4;
-      ctx.shadowOffsetY = 1.5;
+      ctx.shadowBlur = 4 * detail.texture;
+      ctx.shadowOffsetY = 1.5 * detail.texture;
       ctx.fill();
       ctx.restore();
     }
@@ -254,10 +274,14 @@ function feltTexture(half: number): THREE.CanvasTexture {
   const img = ctx.getImageData(0, 0, S, S);
   const nap = noiseField(256, 3, 4, 14);
   const rnd = sequence(3);
-  for (let y = 0; y < S; y++) {
-    for (let x = 0; x < S; x++) {
-      const i = (y * S + x) * 4;
-      const k = 1 + (nap[(y >> 2) * 256 + (x >> 2)]! - 0.5) * 0.2 + (rnd() - 0.5) * 0.13;
+  // (Coarser pixels stand for more hairs each, so they differ less.)
+  const grain = Float32Array.from({ length: 4096 }, () => (rnd() - 0.5) * 0.13 * detail.texture);
+  const patch = S / 256;
+  for (let y = 0, i = 0; y < S; y++) {
+    const row = ((y / patch) | 0) * 256;
+    const from = (rnd() * 4096) | 0;
+    for (let x = 0; x < S; x++, i += 4) {
+      const k = 1 + (nap[row + ((x / patch) | 0)]! - 0.5) * 0.2 + grain[(from + x) & 4095]!;
       img.data[i]! *= k;
       img.data[i + 1]! *= k;
       img.data[i + 2]! *= k;

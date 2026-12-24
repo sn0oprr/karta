@@ -1,7 +1,6 @@
 /** The café's furniture: rush-seated blue chairs, a small marble table, a birdcage, and the cat. */
 import * as THREE from 'three';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { Batch, bent, turned } from './batch';
+import { Batch, bent, roundedBox, turned } from './batch';
 import { canvasTexture, contactShade, glazed, heightOf, makeCanvas, normalMap, sequence, solid, surface } from './materials';
 
 /** Where the floor is, in a chair's own units (see `AVATAR_SCALE` in board.ts and `AVATAR_Y` in layout.ts). */
@@ -84,19 +83,20 @@ function makeChairParts() {
   for (const [y, z] of [[-5.1, -1.42], [-4.1, -1.42], [-5.0, back + 0.05]] as const) b.add(bent([[-1.34, y, z], [1.34, y, z]], 0.09, 1, 6));
   // Ladder back: three slats, each bowed to the sitter's back.
   for (const [y, h] of [[-1.95, 0.42], [-1.05, 0.46], [-0.1, 0.62]] as const) {
-    const s = new RoundedBoxGeometry(2.6, h, 0.16, 2, 0.07);
+    const s = roundedBox(2.6, h, 0.16, 0.07);
     const p = s.attributes.position!;
+    const n = s.attributes.normal!;
     for (let i = 0; i < p.count; i++) {
       const t = p.getX(i) / 1.3;
       p.setZ(i, p.getZ(i) + (1 - t * t) * 0.2);
+      n.setX(i, n.getX(i) + n.getZ(i) * 0.31 * t);
       if (h > 0.6) p.setY(i, p.getY(i) + (p.getY(i) > 0 ? (1 - t * t) * 0.14 : 0));
     }
-    s.computeVertexNormals();
     b.add(s, { at: [0, y, zAt(y)], turn: [-lean, 0, 0] });
   }
   const wood = b.geometry();
   // The seat: plump at the edges, sagging a little in the middle.
-  const seat = new RoundedBoxGeometry(2.86, 0.36, 2.66, 5, 0.17);
+  const seat = roundedBox(2.86, 0.36, 2.66, 0.17, 5);
   const p = seat.attributes.position!;
   const uv = seat.attributes.uv!;
   for (let i = 0; i < p.count; i++) {
@@ -105,7 +105,6 @@ function makeChairParts() {
     if (p.getY(i) > 0) p.setY(i, p.getY(i) - 0.1 * (1 - Math.max(x * x, z * z)));
     uv.setXY(i, x * 0.5 + 0.5, z * 0.5 + 0.5);
   }
-  seat.computeVertexNormals();
   seat.translate(0, SEAT_Y, -0.18);
   return {
     wood,

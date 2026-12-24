@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { addLightRig, castShadows, environmentMap, setShadowMapSize, setShadowTaps, setupRenderer } from './look';
 import { PostPipeline, canPostProcess } from './post';
-import { Governor, type Quality, type Tier, isTier, pickTier, pixelRatioFor, qualityFor } from './quality';
+import { Governor, type Quality, type Tier, isTier, pickTier, pixelRatioFor, qualityFor, setDetail } from './quality';
+import { compileFor, keepPrograms } from './shaders';
 import { animator } from './tween';
 import type { Rect } from './viewFit';
 
@@ -37,6 +38,8 @@ export class Stage {
   private last = performance.now();
   private running = false;
   private drawn = 0;
+  /** Nothing is drawn until the shaders are ready (see `prepare`). */
+  preparing = false;
   private shakeAmount = 0;
   private shakeOffset = new THREE.Vector3();
   /** Null where the browser cannot draw into floating-point images: the scene then goes straight to the screen. */
@@ -65,6 +68,7 @@ export class Stage {
     // A tier asked for in the address stays; otherwise the frame rate has the last word.
     this.governor = isTier(forced) ? null : new Governor(tier, (q) => this.applyQuality(q));
     this.quality = qualityFor(tier);
+    setDetail(tier);
     this.announceTier();
     setShadowTaps(this.quality.shadowTaps);
     setupRenderer(this.renderer, true);
@@ -263,6 +267,20 @@ export class Stage {
     this.renderer.setAnimationLoop((now: number) => this.frame(now));
   }
 
+  /**
+   * Gets the shaders of the whole scene ready before it is first drawn. (Drawing at once would wait for them
+   * one by one, with the page standing still.)
+   */
+  async prepare(): Promise<void> {
+    this.preparing = true;
+    try {
+      await (this.post ? this.post.compile(this.scene, this.camera) : compileFor(this.renderer, this.scene, this.camera));
+    } finally {
+      this.preparing = false;
+      this.settle();
+    }
+  }
+
   private frame(now: number) {
     this.governor?.frame(now, now - this.last);
     const dt = Math.min(0.1, (now - this.last) / 1000);
@@ -287,9 +305,11 @@ export class Stage {
   }
 
   private draw() {
+    if (this.preparing) return;
     this.renderer.shadowMap.needsUpdate = this.drawn++ % this.quality.shadowEvery === 0;
     if (this.post) this.post.render(this.scene, this.camera);
     else this.renderer.render(this.scene, this.camera);
+    keepPrograms(this.renderer);
   }
 
   /** Projects a world position to CSS pixels (x, y) — z > 1 means behind the camera. */

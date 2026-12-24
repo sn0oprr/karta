@@ -4,11 +4,10 @@
  */
 import * as THREE from 'three';
 import { canvasTexture, makeCanvas, noiseField } from './materials';
+import { detail } from './quality';
 
 /** Knots along half a side. */
 const N = 128;
-/** Pixels per knot. */
-const K = 8;
 
 const DYE = {
   madder: [152, 44, 36],
@@ -81,6 +80,8 @@ function knot(u: number, v: number): Dye {
 }
 
 export function kilimTexture(): THREE.CanvasTexture {
+  /** Pixels per knot. */
+  const K = 8 * detail.texture;
   const size = N * K;
   const [c, ctx] = makeCanvas(size, size);
   const img = ctx.createImageData(size, size);

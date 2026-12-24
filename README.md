@@ -98,7 +98,8 @@ src/server/   Express + Socket.IO: rooms, the live list of tables, seats, specta
               voice signaling; each game plugs into the room through tables.ts
 src/client/
   game3d/     Three.js scene:
-              - stage.ts (renderer, frame loop), look.ts (colours, sun, sky light), post.ts (effects), quality.ts
+              - stage.ts (renderer, frame loop), look.ts (colours, sun, sky light), post.ts (effects), quality.ts,
+                shaders.ts (gets the shaders ready before the first picture)
               - environment.ts, facade.ts, planting.ts, village.ts, sky.ts: the terrace and all around it
               - table.ts, furniture.ts, kilim.ts, drinks.ts, fx.ts (glow, confetti, smoke)
               - cardMesh.ts, cardArt.ts, cardFigures.ts: the cards; trumpToken.ts

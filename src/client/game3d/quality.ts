@@ -31,6 +31,29 @@ const TIERS: Record<Tier, Quality> = {
   low: { tier: 'low', pixelRatio: 1.35, maxPixels: 0.9e6, msaa: 2, ao: false, depthOfField: false, bloom: false, shadowMap: 1024, shadowTaps: 5, shadowEvery: 3 },
 };
 
+/**
+ * How finely the scene is made, against a desktop's: a phone should neither wait for nor keep what its
+ * screen cannot show. Chosen once, before anything is built.
+ */
+export const detail = {
+  /** Size of the big drawn textures. */
+  texture: 1,
+  /** How many points make a curve: the characters', the ironwork's. */
+  shape: 1,
+  /** How many leaves and petals (fewer are bigger, so that they cover as much). */
+  leaves: 1,
+};
+
+const DETAIL: Record<Tier, typeof detail> = {
+  high: { texture: 1, shape: 1, leaves: 1 },
+  medium: { texture: 0.5, shape: 0.72, leaves: 0.9 },
+  low: { texture: 0.5, shape: 0.6, leaves: 0.6 },
+};
+
+export function setDetail(tier: Tier) {
+  Object.assign(detail, DETAIL[tier]);
+}
+
 const ORDER: Tier[] = ['high', 'medium', 'low'];
 
 export function isTier(v: unknown): v is Tier {
