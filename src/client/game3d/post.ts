@@ -29,12 +29,13 @@ const DEPTH = /* glsl */ `
 uniform sampler2D tDepth;
 uniform vec2 uNearFar;
 uniform vec2 uProj;
+uniform vec2 uCentre;
 float viewZ( vec2 uv ) {
 	return ( uNearFar.x * uNearFar.y ) / ( ( uNearFar.y - uNearFar.x ) * texture2D( tDepth, uv ).x - uNearFar.y );
 }
 vec3 viewPos( vec2 uv ) {
 	float z = viewZ( uv );
-	return vec3( ( uv * 2.0 - 1.0 ) * -z / uProj, z );
+	return vec3( ( uv * 2.0 - 1.0 + uCentre ) * -z / uProj, z );
 }
 `;
 
@@ -262,6 +263,8 @@ export class PostPipeline {
     tDepth: { value: null },
     uNearFar: { value: new THREE.Vector2() },
     uProj: { value: new THREE.Vector2() },
+    /** Where the view's axis meets the picture (off its middle beside the lobby's panel). */
+    uCentre: { value: new THREE.Vector2() },
   };
   private readonly blurRange: THREE.IUniform<THREE.Vector2> = { value: new THREE.Vector2(26, 26) };
   private readonly aoMat: THREE.ShaderMaterial;
@@ -396,6 +399,7 @@ export class PostPipeline {
     (d.uNearFar!.value as THREE.Vector2).set(camera.near, camera.far);
     const p = camera.projectionMatrix.elements;
     (d.uProj!.value as THREE.Vector2).set(p[0]!, p[5]!);
+    (d.uCentre!.value as THREE.Vector2).set(p[8]!, p[9]!);
 
     const set = (mat: THREE.ShaderMaterial, name: string, x: number, y: number) => (mat.uniforms[name]!.value as THREE.Vector2).set(x, y);
     const final = this.finalMat.uniforms;

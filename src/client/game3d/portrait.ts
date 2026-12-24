@@ -13,7 +13,7 @@ import { bistroTable } from './furniture';
 import { Smoke } from './fx';
 import { addLightRig, castShadows, environmentMap, setupRenderer } from './look';
 
-/** Square render size in pixels (pictures are copied out at THUMB). */
+/** Square render size in pixels (pictures are copied out with their longer side at THUMB). */
 const SIZE = 512;
 const THUMB = 192;
 
@@ -62,7 +62,6 @@ export class PortraitStudio {
     this.canvas = document.createElement('canvas');
     this.canvas.className = 'cafe-canvas';
     this.canvas.width = this.canvas.height = SIZE;
-    this.copy.width = this.copy.height = THUMB;
     lights(this.thumbScene, 5);
     lights(this.liveScene, 7);
     this.smoke = new Smoke(this.liveScene, 40);
@@ -91,22 +90,46 @@ export class PortraitStudio {
     return this.renderer;
   }
 
-  /** Renders `obj` framed by `frame` and returns it as an image URL (null without WebGL). */
-  private snapshot(obj: THREE.Object3D, frame: (cam: THREE.PerspectiveCamera) => void): string | null {
+  /**
+   * Renders `obj` framed by `frame` and returns it as an image URL (null without WebGL). `trim` cuts
+   * the empty margins off, so that a tall bottle and a wide cup both fill their tile.
+   */
+  private snapshot(obj: THREE.Object3D, frame: (cam: THREE.PerspectiveCamera) => void, trim = false): string | null {
     const r = this.gl();
     if (!r) return null;
     this.thumbScene.add(obj);
     frame(this.camera);
     this.camera.updateProjectionMatrix();
     r.render(this.thumbScene, this.camera);
+    const { x, y, w, h } = trim ? this.painted(r) : { x: 0, y: 0, w: SIZE, h: SIZE };
+    const scale = THUMB / Math.max(w, h);
+    this.copy.width = Math.max(1, Math.round(w * scale));
+    this.copy.height = Math.max(1, Math.round(h * scale));
     const ctx = this.copy.getContext('2d')!;
     ctx.imageSmoothingQuality = 'high';
-    ctx.clearRect(0, 0, THUMB, THUMB);
-    ctx.drawImage(this.canvas, 0, 0, THUMB, THUMB);
+    ctx.drawImage(this.canvas, x, y, w, h, 0, 0, this.copy.width, this.copy.height);
     this.thumbScene.remove(obj);
     // Put the live preview back before the browser shows the canvas.
     if (this.visible()) this.renderLive();
     return this.copy.toDataURL('image/png');
+  }
+
+  /** The part of the canvas that was just drawn on. */
+  private painted(r: THREE.WebGLRenderer) {
+    const gl = r.getContext();
+    const px = new Uint8Array(SIZE * SIZE * 4);
+    gl.readPixels(0, 0, SIZE, SIZE, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    let [x0, y0, x1, y1] = [SIZE, SIZE, -1, -1];
+    for (let i = 3; i < px.length; i += 4) {
+      if (px[i]! < 24) continue;
+      const x = (i >> 2) % SIZE;
+      const y = SIZE - 1 - Math.floor((i >> 2) / SIZE); // (rows are read from the bottom)
+      x0 = Math.min(x0, x);
+      x1 = Math.max(x1, x);
+      y0 = Math.min(y0, y);
+      y1 = Math.max(y1, y);
+    }
+    return x1 < 0 ? { x: 0, y: 0, w: SIZE, h: SIZE } : { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
   }
 
   /**
@@ -178,12 +201,13 @@ export class PortraitStudio {
       const box = new THREE.Box3().setFromObject(prop.root);
       const centre = box.getCenter(new THREE.Vector3());
       const size = box.getSize(new THREE.Vector3());
-      const url = this.snapshot(prop.root, (cam) => {
+      const frame = (cam: THREE.PerspectiveCamera) => {
         cam.fov = 24;
-        const dist = (Math.max(size.x, size.y, size.z) * 0.52) / Math.tan(THREE.MathUtils.degToRad(12));
+        const dist = (Math.max(size.x, size.y, size.z) * 0.56) / Math.tan(THREE.MathUtils.degToRad(12));
         cam.position.set(centre.x, centre.y + dist * 0.36, centre.z - dist);
         cam.lookAt(centre);
-      });
+      };
+      const url = this.snapshot(prop.root, frame, true);
       prop.root.add(prop.hit);
       prop.dispose();
       return url;

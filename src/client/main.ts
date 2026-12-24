@@ -1,5 +1,6 @@
 import '@fontsource/lilita-one';
 import '@fontsource/fredoka/400.css';
+import '@fontsource/fredoka/500.css';
 import '@fontsource/fredoka/600.css';
 import '@fontsource/fredoka/700.css';
 import './styles.css';
@@ -30,13 +31,14 @@ import { animator } from './game3d/tween';
 import { profile, saveProfile, withDefaultName } from './identity';
 import { Net } from './net';
 import { sfx } from './sfx';
-import { BidPanel } from './ui/bid';
+import { BidPanel, contractText } from './ui/bid';
 import { CafePicker } from './ui/cafe';
-import { h, modal, toast } from './ui/dom';
+import { type Child, h, modal, toast } from './ui/dom';
 import { type HomeScreen, renderHome } from './ui/home';
 import { Hud } from './ui/hud';
+import { icon, spinner } from './ui/icons';
 import { Lobby } from './ui/lobby';
-import { ChatPanel, EmotePicker, VoicePanel, chooseCapture, showRules } from './ui/panels';
+import { ChatPanel, EmotePicker, VoicePanel, chooseCapture, popHead, showRules } from './ui/panels';
 import { ResultsView } from './ui/results';
 import { SeatTags } from './ui/tags';
 import { VoiceChat } from './voice';
@@ -70,7 +72,7 @@ class App {
   cafe: CafePicker;
   /** In-game pop-up holding the café picker (the lobby shows it inline). */
   private cafePop: HTMLElement;
-  private cafeSlot = h('div');
+  private cafeSlot = h('div', { class: 'cafe-slot' });
 
   /** Latest room state from the server. */
   room: RoomView | null = null;
@@ -112,14 +114,14 @@ class App {
       drinkSound: (drink, pan) => drinkAudio.play(drink, { pan }),
       onBid: ({ seat, call }) => {
         sfx.play(call.type === 'pass' ? 'pop' : 'select');
-        this.seatBubble(seat, call.type === 'contre' || call.type === 'surcontre' ? `⚔️ ${callLabel(call)}` : callLabel(call));
+        this.seatBubble(seat, ...(call.type === 'bid' ? contractText(call) : [call.type === 'pass' ? null : icon('swords'), callLabel(call)]));
       },
       onContract: (contract, coinche) => {
         if (contract.value === 'kabbout') this.bigBanner('KABBOUT!', `${this.seatName(contract.seat)} will take every trick`, 'small');
         else if (coinche > 1) this.bigBanner(coinche === 4 ? 'SURCONTRE ×4' : 'CONTRE ×2', `${contractLabel(contract)} — ${this.seatName(contract.seat)}`, 'small');
       },
-      onBelote: (seat, word) => this.seatBubble(seat, word === 'belote' ? '👑 Belote!' : '👑 Rebelote!'),
-      onRedeal: () => toast('Everybody passed — new deal 🃏', 'info', 2600),
+      onBelote: (seat, word) => this.seatBubble(seat, icon('crown'), word === 'belote' ? 'Belote!' : 'Rebelote!'),
+      onRedeal: () => toast('Everybody passed — new deal', 'info', 2600, 'cards'),
       onBeloteEnd: (r) => {
         const takers = teamOf(r.contract.seat);
         const who = this.seatName(r.contract.seat);
@@ -136,18 +138,13 @@ class App {
       saveProfile(withDefaultName(patch));
       this.net.updateProfile();
       this.cafe.render();
-      this.hud.setDrink(drinkInfo(profile.drink).icon);
+      this.hud.setDrink(this.studio.drinkPicture(profile.drink));
       drinkAudio.prefetch(profile.drink);
     });
     this.cafePop = h(
       'div',
       { class: 'panel cafe-pop hidden' },
-      h(
-        'div',
-        { class: 'row', style: 'justify-content:space-between' },
-        h('div', { class: 'label', style: 'margin:0' }, '☕ At the café'),
-        h('button', { class: 'btn small ghost icon-btn', title: 'Close', onclick: () => this.toggleCafe(false) }, '✕'),
-      ),
+      popHead('cup', 'At the café', () => this.toggleCafe(false)),
       this.cafeSlot,
     );
     this.stage.onFrame((dt, t) => {
@@ -172,7 +169,7 @@ class App {
       const v = this.voice.state;
       this.hud.setVoice(v.joined, v.muted, v.hasMic);
       // iPhones only start someone's audio from a tap when the mic is off; any tap fixes it.
-      if (v.audioBlocked && !audioBlocked) toast('🔊 Tap the screen to hear voice chat', 'info', 5000);
+      if (v.audioBlocked && !audioBlocked) toast('Tap the screen to hear voice chat', 'info', 5000, 'sound');
       audioBlocked = v.audioBlocked;
     });
 
@@ -203,7 +200,6 @@ class App {
       rotateView: (step) => this.board.rotateSpectatorView(step),
       takeSeat: (seat) => void this.act('sit', { seat }),
     });
-    this.hud.setDrink(drinkInfo(profile.drink).icon);
     this.lobby = new Lobby(
       {
         sit: (seat) => void this.act('sit', { seat }),
@@ -219,7 +215,7 @@ class App {
     );
     this.tags = new SeatTags(this.stage, this.board);
     // The camera frames the table around the HUD.
-    this.stage.setOverlaySource(() => this.hud.overlayRects());
+    this.stage.setOverlaySource({ hud: () => this.hud.overlayRects(), panel: () => this.lobby.panelRect() });
     this.chat = new ChatPanel((text) => this.net.socket.emit('chat', { text }));
     this.chat.onUnread = (n) => this.hud.setUnread(n);
     this.emotes = new EmotePicker((id) => this.net.socket.emit('emote', { id }));
@@ -337,7 +333,7 @@ class App {
       const prev = before.get(p.id);
       if (prev && prev !== p.drink) {
         const d = drinkInfo(p.drink);
-        this.tags.bubble(p.id, `${d.icon} ${d.order}`);
+        this.tags.bubble(p.id, this.studio.drinkPicture(p.drink) ?? d.icon, d.order);
       }
     }
     // Meta (lobby, voice, tags) reacts immediately; the board animates game events in order.
@@ -351,6 +347,8 @@ class App {
       this.lobby.update(m.room);
     }
     else if (this.screen === 'room') this.hud.el.classList.remove('in-lobby');
+    // The table takes the place the lobby leaves (or gives back).
+    this.stage.refreshOverlay();
     this.board.push(m);
     if (this.displayed) {
       // Keep connection/voice indicators fresh even while animations are running.
@@ -385,10 +383,10 @@ class App {
   }
 
   /** A speech bubble over a seat (or by the hand for the local player). */
-  private seatBubble(seat: number, text: string) {
+  private seatBubble(seat: number, ...content: Child[]) {
     const room = this.displayed ?? this.room;
     const p = room?.seats[seat];
-    if (p) this.tags.bubble(p.id, text);
+    if (p) this.tags.bubble(p.id, ...content);
   }
 
   /** A player's name ("You" for the local player). */
@@ -441,7 +439,7 @@ class App {
 
   /** A big word across the table (CHKOBBA!, CAPOT!, CHUTE!) with a line under it. */
   private bigBanner(word: string, who: string, style = '') {
-    const el = h('div', { class: `big-banner ${style}` }, h('div', { class: 'word' }, word), h('div', { class: 'who' }, who));
+    const el = h('div', { class: `big-banner ${style}` }, h('div', { class: 'band' }), h('div', { class: 'word' }, word), h('div', { class: 'who' }, who));
     uiRoot.appendChild(el);
     setTimeout(() => el.remove(), 2000);
   }
@@ -511,7 +509,7 @@ class App {
   private showLoading(text: string) {
     this.clearScreens();
     this.screen = 'loading';
-    this.loadingEl = h('div', { class: 'loading' }, h('div', null, h('div', { class: 'spinner' }), text));
+    this.loadingEl = h('div', { class: 'loading' }, h('div', null, spinner(), text));
     uiRoot.appendChild(this.loadingEl);
   }
 
@@ -563,6 +561,7 @@ class App {
     if (!this.roomLayer.parentElement) uiRoot.appendChild(this.roomLayer);
     // The colour may have changed on the home screen.
     this.cafe.render();
+    this.hud.setDrink(this.studio.drinkPicture(profile.drink));
     drinkAudio.prefetch(profile.drink);
     sfx.play('join');
   }
@@ -577,14 +576,14 @@ class App {
         'div',
         null,
         h('h2', null, 'Leave the table?'),
-        h('p', { style: 'text-align:center' }, 'A bot will take your seat so the others can keep playing. You can come back with the link and watch, or take a seat again.'),
+        h('p', { class: 'lead' }, 'A bot will take your seat so the others can keep playing. You can come back with the link and watch, or take a seat again.'),
       );
       const m = modal(body);
       body.append(
         h(
           'div',
           { class: 'modal-actions' },
-          h('button', { class: 'btn', onclick: () => m.close() }, 'Stay'),
+          h('button', { class: 'btn', onclick: () => m.close() }, 'Keep playing'),
           h(
             'button',
             {
@@ -616,6 +615,14 @@ async function boot() {
   const app = new App();
   app.warmCards(makeDeck().map((c) => c.id));
   (window as unknown as { karta: App }).karta = app;
+  // The splash of index.html lifts once the terrace has been drawn.
+  requestAnimationFrame(() => requestAnimationFrame(() => splash?.classList.add('gone')));
+  setTimeout(() => splash?.remove(), 1600);
 }
 
-void boot();
+const splash = document.getElementById('splash');
+
+boot().catch((e: unknown) => {
+  console.error(e);
+  splash?.replaceChildren(h('p', null, 'Karta could not start. It needs a browser with 3D graphics (WebGL) turned on.'));
+});

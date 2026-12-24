@@ -85,7 +85,7 @@ export class CafePicker {
     this.studio.setPersona(me);
     const who = CHARACTERS.find((c) => c.id === me.character)!;
     const drink = DRINKS.find((d) => d.id === me.drink)!;
-    this.nameEl.replaceChildren(h('b', null, who.name), h('span', null, `${drink.icon} ${drink.name}`));
+    this.nameEl.replaceChildren(h('b', null, who.name), h('span', null, drink.name));
 
     this.drinksEl.replaceChildren(
       ...DRINKS.map((d) => {

@@ -12,8 +12,10 @@ import {
   TURN_TIMERS,
   isCrew,
 } from '../../shared/protocol';
+import type { Rect } from '../game3d/viewFit';
 import { sfx } from '../sfx';
 import { copyText, h, initials, toast } from './dom';
+import { icon } from './icons';
 
 export interface LobbyActions {
   sit: (seat: number) => void;
@@ -42,7 +44,7 @@ export async function shareRoom(code: string, game: GameKind = 'chkobba') {
       /* cancelled → fall back to copy */
     }
   }
-  if (await copyText(url)) toast('Invite link copied — send it to your friends!');
+  if (await copyText(url)) toast('Invite link copied — send it to your friends', 'done');
   else toast(url);
 }
 
@@ -56,10 +58,10 @@ export function avatarDot(
     'span',
     {
       // (The crew's portraits are pictures, already framed on the face.)
-      class: `avatar-dot ${portrait ? 'portrait' : ''} ${portrait && isCrew(p?.character) ? 'photo' : ''}`,
-      style: { background: p ? (AVATAR_COLORS[p.color] ?? '#ccc') : 'transparent', width: `${size}px`, height: `${size}px` },
+      class: `avatar-dot ${p ? '' : 'nobody'} ${portrait ? 'portrait' : ''} ${portrait && isCrew(p?.character) ? 'photo' : ''}`,
+      style: { backgroundColor: p ? (AVATAR_COLORS[p.color] ?? '#ccc') : '', width: `${size}px`, height: `${size}px` },
     },
-    portrait ?? (p ? (p.bot ? '🤖' : initials(p.name)) : ''),
+    portrait ?? (p ? (p.bot ? icon('bot') : initials(p.name)) : icon('chair')),
   );
 }
 
@@ -81,10 +83,16 @@ export class Lobby {
     private readonly actions: LobbyActions,
     private readonly parts: LobbyParts,
   ) {
-    this.cafeCard = h('div', { class: 'panel cafe-card' }, h('div', { class: 'label' }, '☕ At the café'));
+    this.cafeCard = h('div', { class: 'panel cafe-card' }, h('div', { class: 'title' }, icon('cup'), 'At the café'));
     this.body = h('div', { class: 'lobby-scroll' });
     this.footer = h('div', { class: 'lobby-footer' });
     this.el = h('div', { class: 'lobby' }, this.body, this.footer);
+  }
+
+  /** The screen box it takes, null while it is hidden. (Not getBoundingClientRect: that moves as it slides in.) */
+  panelRect(): Rect | null {
+    const { offsetLeft: left, offsetTop: top, offsetWidth: w, offsetHeight: hgt } = this.el;
+    return w && hgt ? { left, top, right: left + w, bottom: top + hgt } : null;
   }
 
   update(room: RoomView) {
@@ -97,16 +105,17 @@ export class Lobby {
     const isPrivate = room.settings.privacy === 'private';
     const codeCard = h(
       'div',
-      { class: 'panel' },
+      { class: 'panel room-card' },
+      h(
+        'div',
+        { class: 'room-head' },
+        h('div', { class: 'title' }, icon('cards'), `${GAME_INFO[room.settings.game].name} table`),
+        h('span', { class: 'badge' }, icon(isPrivate ? 'lock' : 'globe'), isPrivate ? 'private' : 'public'),
+      ),
       h(
         'div',
         { class: 'room-code' },
-        h(
-          'div',
-          null,
-          h('div', { class: 'label' }, `${GAME_INFO[room.settings.game].name} table · ${isPrivate ? '🔒 private' : '🌍 public'}`),
-          h('div', { class: 'code' }, room.code),
-        ),
+        h('div', { class: 'code', 'aria-label': `Table code ${room.code}` }, ...[...room.code].map((c) => h('span', null, c))),
         h(
           'div',
           { class: 'row' },
@@ -119,7 +128,8 @@ export class Lobby {
                 void shareRoom(room.code, room.settings.game);
               },
             },
-            '🔗 Invite',
+            icon('link'),
+            'Invite',
           ),
           h(
             'button',
@@ -128,16 +138,16 @@ export class Lobby {
               title: 'Copy code',
               onclick: async () => {
                 sfx.play('click');
-                if (await copyText(room.code)) toast(`Code ${room.code} copied`);
+                if (await copyText(room.code)) toast(`Code ${room.code} copied`, 'done');
               },
             },
-            '📋',
+            icon('copy'),
           ),
         ),
       ),
       h(
         'div',
-        { class: 'muted', style: 'margin-top:8px' },
+        { class: 'muted room-note' },
         isPrivate
           ? 'Listed without its code: friends join with the link or the code. Extra people watch as spectators.'
           : 'Anyone can sit down from the list of tables, or with the link or the code. Extra people watch as spectators.',
@@ -152,7 +162,7 @@ export class Lobby {
         if (mySeat === null || mySeat !== seat) {
           actions.push(h('button', { class: 'btn small', onclick: () => this.actions.sit(seat) }, mySeat === null ? 'Sit' : 'Move'));
         }
-        if (isHost) actions.push(h('button', { class: 'btn small ghost', title: 'Add a computer player', onclick: () => this.actions.addBot(seat) }, '+ 🤖'));
+        if (isHost) actions.push(h('button', { class: 'btn small ghost', title: 'Add a computer player', onclick: () => this.actions.addBot(seat) }, icon('bot'), 'Add bot'));
       } else if (isHost && !isMe) {
         actions.push(
           h(
@@ -162,7 +172,7 @@ export class Lobby {
               title: p.bot ? 'Remove bot' : 'Remove player',
               onclick: () => (p.bot ? this.actions.removeBot(seat) : this.actions.kick(p.id)),
             },
-            '✕',
+            icon('close'),
           ),
         );
       }
@@ -176,10 +186,10 @@ export class Lobby {
       return h(
         'div',
         { class: `seat ${p ? '' : 'empty'} ${isMe ? 'me' : ''}` },
-        avatarDot(p, 40, p ? this.parts.portrait(p) : null),
+        avatarDot(p, 44, p ? this.parts.portrait(p) : null),
         h(
           'div',
-          { class: 'grow', style: 'flex:1;min-width:0' },
+          { class: 'grow' },
           h('div', { class: 'name' }, p ? p.name : 'Empty seat'),
           h('div', { class: 'meta' }, ...(p ? meta : ['Waiting for a player…'])),
         ),
@@ -196,7 +206,7 @@ export class Lobby {
             { class: 'team-head' },
             h('span', { class: 'team-dot', style: { background: team === 0 ? 'var(--team-a)' : 'var(--team-b)' } }),
             team === 0 ? 'Team A' : 'Team B',
-            h('span', { class: 'muted', style: 'font-family:var(--font);font-size:.8rem' }, ' · partners sit opposite'),
+            h('span', { class: 'muted' }, 'partners sit opposite'),
           ),
         );
         for (let s = 0; s < n; s++) if (teamOf(s) === team) seats.appendChild(seatRow(s));
@@ -209,7 +219,7 @@ export class Lobby {
       ? h(
           'div',
           null,
-          h('div', { class: 'label', style: 'margin-top:8px' }, `👀 Spectators (${room.spectators.length})`),
+          h('div', { class: 'label spectators-head' }, icon('eye'), `Spectators (${room.spectators.length})`),
           h(
             'div',
             { class: 'spectators' },
@@ -225,9 +235,9 @@ export class Lobby {
       { class: 'panel' },
       h(
         'div',
-        { class: 'row', style: 'justify-content:space-between;margin-bottom:8px' },
-        h('div', { class: 'label', style: 'margin:0' }, `Players (${room.seats.filter(Boolean).length}/${n})`),
-        mySeat !== null ? h('button', { class: 'btn small ghost', onclick: () => this.actions.stand() }, '👀 Just watch') : null,
+        { class: 'seats-head' },
+        h('div', { class: 'title' }, icon('users'), `Players ${room.seats.filter(Boolean).length}/${n}`),
+        mySeat !== null ? h('button', { class: 'btn small ghost', onclick: () => this.actions.stand() }, icon('eye'), 'Just watch') : null,
       ),
       seats,
       spectators,
@@ -259,7 +269,7 @@ export class Lobby {
     const settingsCard = h(
       'div',
       { class: 'panel' },
-      h('div', { class: 'label' }, isHost ? 'Table settings' : 'Table settings (host decides)'),
+      h('div', { class: 'title' }, icon('settings'), 'Table settings', isHost ? null : h('span', { class: 'muted' }, 'the host decides')),
       h(
         'div',
         { class: 'settings-grid' },
@@ -276,7 +286,7 @@ export class Lobby {
         h('span', { class: 'label' }, 'Bots'),
         seg(BOT_LEVELS, s.botLevel, (v) => v[0]!.toUpperCase() + v.slice(1), (v) => this.actions.settings({ botLevel: v })),
         h('span', { class: 'label' }, 'Table'),
-        seg(ROOM_PRIVACY, s.privacy, (v) => (v === 'public' ? '🌍 Public' : '🔒 Private'), (v) => this.actions.settings({ privacy: v })),
+        seg(ROOM_PRIVACY, s.privacy, (v) => (v === 'public' ? 'Public' : 'Private'), (v) => this.actions.settings({ privacy: v })),
       ),
     );
 
@@ -291,14 +301,14 @@ export class Lobby {
               this.actions.start();
             },
           },
-          full ? '▶ Start the game' : `Waiting for ${room.seats.filter((x) => !x).length} more…`,
+          ...(full ? [icon('play'), 'Start the game'] : [`Waiting for ${room.seats.filter((x) => !x).length} more…`]),
         )
-      : h('div', { class: 'chip', style: 'flex:1;justify-content:center;padding:.8em' }, full ? 'Waiting for the host to start…' : 'Waiting for players…');
+      : h('div', { class: 'lobby-wait' }, full ? 'Waiting for the host to start…' : 'Waiting for players…');
 
     const actionsRow = h(
       'div',
       { class: 'lobby-actions' },
-      h('button', { class: 'btn coral', style: 'flex:0 0 auto', title: 'Leave the table', onclick: () => this.actions.leave() }, '⟵'),
+      h('button', { class: 'btn big glass leave', title: 'Leave the table', onclick: () => this.actions.leave() }, icon('back')),
       startBtn,
     );
 

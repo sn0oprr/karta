@@ -1,5 +1,21 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect x="10" y="12" width="28" height="40" rx="5" transform="rotate(-14 24 32)" fill="#1f62b5" stroke="#1d1b2e" stroke-width="3"/>
-  <rect x="24" y="10" width="28" height="40" rx="5" transform="rotate(10 38 30)" fill="#fff8ec" stroke="#1d1b2e" stroke-width="3"/>
-  <path d="M38 22 l6 8 -6 8 -6 -8z" transform="rotate(10 38 30)" fill="#d7263d" stroke="#1d1b2e" stroke-width="2"/>
+  <defs>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fbe7ae"/>
+      <stop offset=".45" stop-color="#e2ad45"/>
+      <stop offset="1" stop-color="#b27923"/>
+    </linearGradient>
+    <linearGradient id="blue" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2f66c4"/>
+      <stop offset="1" stop-color="#17327a"/>
+    </linearGradient>
+    <linearGradient id="red" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e2384c"/>
+      <stop offset="1" stop-color="#b8152b"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#gold)" d="M32 0.5L41.23 9.73L54.27 9.73L54.27 22.77L63.5 32L54.27 41.23L54.27 54.27L41.23 54.27L32 63.5L22.77 54.27L9.73 54.27L9.73 41.23L0.5 32L9.73 22.77L9.73 9.73L22.77 9.73Z"/>
+  <path fill="url(#blue)" d="M32 4.8L39.97 12.77L51.23 12.77L51.23 24.03L59.2 32L51.23 39.97L51.23 51.23L39.97 51.23L32 59.2L24.03 51.23L12.77 51.23L12.77 39.97L4.8 32L12.77 24.03L12.77 12.77L24.03 12.77Z"/>
+  <path fill="#fffaf0" d="M32 10.68Q38.97 23.8 49.22 32Q38.97 40.2 32 53.32Q25.03 40.2 14.78 32Q25.03 23.8 32 10.68Z"/>
+  <path fill="url(#red)" d="M32 16.66Q37.02 26.1 44.39 32Q37.02 37.9 32 47.34Q26.98 37.9 19.61 32Q26.98 26.1 32 16.66Z"/>
 </svg>

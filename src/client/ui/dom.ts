@@ -1,4 +1,6 @@
-type Child = Node | string | number | null | undefined | false | Child[];
+import { type IconName, icon } from './icons';
+
+export type Child = Node | string | number | null | undefined | false | Child[];
 type Attrs = Record<string, unknown> & {
   class?: string;
   style?: string | Partial<CSSStyleDeclaration>;
@@ -45,12 +47,15 @@ export function clear(el: HTMLElement) {
 
 let toastHost: HTMLElement | null = null;
 
-export function toast(text: string, kind: 'info' | 'error' = 'info', ms = 2600) {
+export type ToastKind = 'info' | 'done' | 'error';
+const TOAST_ICONS: Record<ToastKind, IconName> = { info: 'star', done: 'check', error: 'alert' };
+
+export function toast(text: string, kind: ToastKind = 'info', ms = 2600, sign: IconName = TOAST_ICONS[kind]) {
   if (!toastHost) {
     toastHost = h('div', { class: 'toasts' });
     document.getElementById('ui')!.appendChild(toastHost);
   }
-  const el = h('div', { class: `toast ${kind === 'error' ? 'error' : ''}` }, text);
+  const el = h('div', { class: `toast ${kind}` }, icon(sign), h('span', null, text));
   toastHost.appendChild(el);
   while (toastHost.children.length > 3) toastHost.firstChild?.remove();
   setTimeout(() => {
@@ -65,7 +70,8 @@ export interface ModalHandle {
 }
 
 export function modal(content: HTMLElement, opts: { dismissable?: boolean; onClose?: () => void; className?: string } = {}): ModalHandle {
-  const box = h('div', { class: `panel modal ${opts.className ?? ''}` }, content);
+  // The gold frame stays put while a long text scrolls inside it.
+  const box = h('div', { class: `panel framed modal ${opts.className ?? ''}` }, h('div', { class: 'modal-body' }, content));
   const backdrop = h('div', { class: 'modal-backdrop' }, box);
   let closed = false;
   const close = () => {

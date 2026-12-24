@@ -7,6 +7,15 @@ import type { Rect } from './viewFit';
 
 export type FrameCallback = (dt: number, time: number) => void;
 
+/** Where to measure what covers the 3D view from. */
+export interface OverlaySource {
+  hud: () => Rect[];
+  panel: () => Rect | null;
+}
+
+const sameRect = (a: Rect, b: Rect) =>
+  Math.abs(a.left - b.left) < 2 && Math.abs(a.top - b.top) < 2 && Math.abs(a.right - b.right) < 2 && Math.abs(a.bottom - b.bottom) < 2;
+
 /** Renderer, scene, camera, lights and the render loop. */
 export class Stage {
   readonly renderer: THREE.WebGLRenderer;
@@ -17,7 +26,7 @@ export class Stage {
   private callbacks = new Set<FrameCallback>();
   private resizeCallbacks = new Set<(w: number, h: number) => void>();
   private layoutCallbacks = new Set<() => void>();
-  private overlaySource: (() => Rect[]) | null = null;
+  private overlaySource: OverlaySource | null = null;
   private overlayCheckedAt = 0;
   private resizeTimer: ReturnType<typeof setTimeout> | null = null;
   /** When the pending resize callbacks were first scheduled (they run at least this often while resizing). */
@@ -38,6 +47,8 @@ export class Stage {
   height = 1;
   /** Screen boxes (CSS px) covered by the HUD, refreshed on resize and twice a second. */
   overlay: Rect[] = [];
+  /** A panel that takes a side of the screen for itself (the lobby), measured along with them. */
+  panel: Rect | null = null;
 
   constructor(container: HTMLElement) {
     this.container = container;
@@ -54,6 +65,7 @@ export class Stage {
     // A tier asked for in the address stays; otherwise the frame rate has the last word.
     this.governor = isTier(forced) ? null : new Governor(tier, (q) => this.applyQuality(q));
     this.quality = qualityFor(tier);
+    this.announceTier();
     setShadowTaps(this.quality.shadowTaps);
     setupRenderer(this.renderer, true);
     this.renderer.shadowMap.autoUpdate = false;
@@ -124,10 +136,16 @@ export class Stage {
     return this.quality.tier;
   }
 
+  /** Lets the stylesheet save its costlier effects (glass that blurs the scene behind it) for fast devices. */
+  private announceTier() {
+    document.documentElement.dataset.gfx = this.quality.tier;
+  }
+
   /** The device cannot keep up: draw less. */
   private applyQuality(q: Quality) {
     const taps = q.shadowTaps !== this.quality.shadowTaps;
     this.quality = q;
+    this.announceTier();
     this.post?.configure(q);
     setShadowMapSize(this.sun, q.shadowMap);
     this.sizeBuffers();
@@ -183,26 +201,36 @@ export class Stage {
   }
 
   /** Where to measure the HUD from (screen boxes the 3D view should keep its content out of). */
-  setOverlaySource(fn: () => Rect[]) {
-    this.overlaySource = fn;
+  setOverlaySource(source: OverlaySource) {
+    this.overlaySource = source;
     this.refreshOverlay(true);
+  }
+
+  /**
+   * Composes the view for a part of the screen; the rest of the picture goes on around it. Null: for all of
+   * it. (Lasts until the next resize: whoever moves the camera calls it every frame.)
+   */
+  compose(area: Rect | null) {
+    const cam = this.camera;
+    if (area) {
+      cam.setViewOffset(area.right - area.left, area.bottom - area.top, -area.left, -area.top, this.width, this.height);
+      return;
+    }
+    cam.view = null;
+    cam.aspect = this.width / this.height;
+    cam.updateProjectionMatrix();
   }
 
   /** Re-measures the HUD; true (and listeners told unless `quiet`) if it moved. */
   refreshOverlay(quiet = false): boolean {
     this.overlayCheckedAt = performance.now();
-    const next = this.overlaySource?.() ?? [];
+    const next = this.overlaySource?.hud() ?? [];
+    const panel = this.overlaySource?.panel() ?? null;
     const prev = this.overlay;
-    const same =
-      next.length === prev.length &&
-      next.every((r, i) => {
-        const q = prev[i]!;
-        return (
-          Math.abs(r.left - q.left) < 2 && Math.abs(r.top - q.top) < 2 && Math.abs(r.right - q.right) < 2 && Math.abs(r.bottom - q.bottom) < 2
-        );
-      });
-    if (same) return false;
+    const samePanel = panel && this.panel ? sameRect(panel, this.panel) : panel === this.panel;
+    if (samePanel && next.length === prev.length && next.every((r, i) => sameRect(r, prev[i]!))) return false;
     this.overlay = next;
+    this.panel = panel;
     if (!quiet) for (const cb of this.layoutCallbacks) cb();
     return true;
   }

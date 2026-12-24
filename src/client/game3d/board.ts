@@ -90,11 +90,11 @@ export interface BoardCallbacks {
 }
 
 /** The home screen's regulars: who they are and what they drink. */
-const MENU_GUESTS: { character: CharacterId; skin: number; drink: DrinkId }[] = [
-  { character: 'hajj', skin: 1, drink: 'chicha' },
-  { character: 'nejma', skin: 3, drink: 'boga' },
-  { character: 'wled', skin: 2, drink: 'tea' },
-  { character: 'hajja', skin: 0, drink: 'express' },
+const MENU_GUESTS: ({ character: CharacterId; skin: number; color: number; drink: DrinkId } | null)[] = [
+  null, // the chair in front is yours
+  { character: 'nejma', skin: 3, color: 5, drink: 'boga' },
+  { character: 'hajj', skin: 1, color: 2, drink: 'chicha' },
+  { character: 'wled', skin: 2, color: 1, drink: 'tea' },
 ];
 
 export type SfxName = 'deal' | 'lay' | 'capture' | 'chkobba' | 'flip' | 'hover' | 'select' | 'myTurn' | 'shuffle' | 'sweep';
@@ -232,8 +232,12 @@ export class Board {
   private camPos = new THREE.Vector3(0, 9, 19);
   private camTarget = new THREE.Vector3(0, 0, 0);
   private camFov = 40;
+  /** The part of the screen the view is framed for: what the lobby's panel leaves free, or all of it (null). */
+  private camArea: Rect | null = null;
   private camBlend = 1;
-  private camFrom = { pos: new THREE.Vector3(), target: new THREE.Vector3(), fov: 40 };
+  private camFrom = { pos: new THREE.Vector3(), target: new THREE.Vector3(), fov: 40, area: null as Rect | null };
+  /** The area shown right now. */
+  private area: Rect | null = null;
   private menuTime = 0;
 
   constructor(stage: Stage, cb: BoardCallbacks) {
@@ -269,7 +273,7 @@ export class Board {
     if (!this.processing) void this.processQueue();
   }
 
-  /** Home screen: the camera drifts before a table where four friends are mid-game. */
+  /** Home screen: the camera drifts before a table where three friends are mid-game, with a chair free. */
   showMenu() {
     this.room = null;
     this.queue = [];
@@ -285,10 +289,13 @@ export class Board {
     this.n = n;
     this.baseSeat = 0;
     this.mySeat = null;
-    const palette = [0, 5, 2, 3];
     for (let s = 0; s < n; s++) {
-      const guest = MENU_GUESTS[s]!;
-      const av = new Avatar({ character: guest.character, skin: guest.skin, color: AVATAR_COLORS[palette[s]!]! });
+      const guest = MENU_GUESTS[s];
+      if (!guest) {
+        this.setupFreeChair(s);
+        continue;
+      }
+      const av = new Avatar({ character: guest.character, skin: guest.skin, color: AVATAR_COLORS[guest.color]! });
       av.root.position.copy(avatarPosition(s, n));
       av.root.rotation.y = viewYaw(s, n);
       av.root.scale.setScalar(AVATAR_SCALE);
@@ -331,6 +338,27 @@ export class Board {
       this.piles[s]!.setCount([5, 9, 3, 7][s]!);
     }
     this.menuCheer = 0;
+  }
+
+  /** A chair pulled out from the table, and a hand of cards waiting before it. */
+  private setupFreeChair(seat: number) {
+    const dir = viewDir(seat, this.n);
+    const side = viewRight(seat, this.n);
+    const chair = buildChair();
+    chair.scale.setScalar(AVATAR_SCALE);
+    chair.position.copy(avatarPosition(seat, this.n)).addScaledVector(dir, 1.5).addScaledVector(side, 0.9);
+    chair.rotation.y = viewYaw(seat, this.n) - 0.5;
+    this.group.add(chair);
+    this.chairs[seat] = chair;
+    this.held[seat] = [-1, 0, 1].map((i) => {
+      const c = this.take(null);
+      c.role = 'held';
+      this.group.add(c.root);
+      c.root.position.copy(dir).multiplyScalar(4.05 + Math.abs(i) * 0.08).addScaledVector(side, i * 0.78).setY(0.03 + (i + 1) * 0.03);
+      c.root.quaternion.copy(flatQuat(viewYaw(seat, this.n) - i * 0.16, false));
+      c.root.scale.setScalar(0.72);
+      return c;
+    });
   }
 
   private menuCheer = 0;
@@ -1565,7 +1593,9 @@ export class Board {
     this.camFrom.pos.copy(cam.position);
     this.camFrom.target.copy(this.camTarget);
     this.camFrom.fov = cam.fov;
+    this.camFrom.area = this.area;
     this.cameraMode = mode;
+    this.camArea = null;
     const prevFov = this.camFov;
     if (mode === 'seat') this.fitSeatCamera();
     this.camBlend = instant ? 1 : 0;
@@ -1581,9 +1611,13 @@ export class Board {
    * be cut by the screen edges or hidden by the hand.
    */
   private fitSeatCamera() {
-    const W = Math.max(1, this.stage.width);
-    const H = Math.max(1, this.stage.height);
+    this.camArea = this.freeArea();
+    const { left, top, right, bottom } = this.camArea ?? this.screen();
+    const W = Math.max(1, right - left);
+    const H = Math.max(1, bottom - top);
     const spectating = this.mySeat === null;
+    // (No cards in hand yet beside the lobby's panel.)
+    const handless = spectating || !!this.camArea;
     const heads: Ball[] = [];
     for (let v = spectating ? 0 : 1; v < this.n; v++) heads.push(headBall(v, this.n));
     const view = fitSeatView({
@@ -1592,16 +1626,28 @@ export class Board {
       cards: this.cardArea(),
       heads,
       edge: tableEdgePoints(24).filter((p) => p.z < 0.25 * TABLE_EXTENT),
-      hud: this.stage.overlay,
-      hand: spectating ? null : this.handRect(),
+      hud: this.stage.overlay.map((r) => ({ left: r.left - left, top: r.top - top, right: r.right - left, bottom: r.bottom - top })),
+      hand: handless ? null : this.handRect(),
       // The hand's cards lean back a little: keep some room behind them.
-      handClear: spectating ? undefined : { point: { x: 0, y: FRAME_TOP, z: FRAME_HALF }, depth: HAND_DEPTH + 0.6 },
+      handClear: handless ? undefined : { point: { x: 0, y: FRAME_TOP, z: FRAME_HALF }, depth: HAND_DEPTH + 0.6 },
       ...seatViewRanges(W / H, !spectating, TABLE_EXTENT),
     });
     const dir = new THREE.Vector3(0, Math.sin(view.pitch), Math.cos(view.pitch));
     this.camTarget.set(0, 0, view.targetZ);
     this.camPos.copy(this.camTarget).addScaledVector(dir, view.distance);
     this.camFov = view.fov;
+  }
+
+  private screen(): Rect {
+    return { left: 0, top: 0, right: this.stage.width, bottom: this.stage.height };
+  }
+
+  /** What a panel leaves of the screen: beside it, or above one that is as wide as the screen. Null without a panel. */
+  private freeArea(): Rect | null {
+    const p = this.stage.panel;
+    if (!p) return null;
+    const s = this.screen();
+    return (s.right - p.right) * s.bottom > s.right * p.top ? { ...s, left: p.right } : { ...s, bottom: p.top };
   }
 
   /** Screen box of the local hand as dealt (three cards, eight in Belote); it does not depend on the field of view. */
@@ -1635,14 +1681,24 @@ export class Board {
     cam.position.lerpVectors(this.camFrom.pos, this.camPos, k);
     tmpV.lerpVectors(this.camFrom.target, this.camTarget, k);
     cam.fov = this.camFrom.fov + (this.camFov - this.camFrom.fov) * k;
-    cam.updateProjectionMatrix();
     cam.lookAt(tmpV);
+    const full = this.screen();
+    const a = this.camFrom.area ?? full;
+    const b = this.camArea ?? full;
+    const mix = (side: keyof Rect) => a[side] + (b[side] - a[side]) * k;
+    this.area =
+      this.camArea || (this.camFrom.area && k < 1) ? { left: mix('left'), top: mix('top'), right: mix('right'), bottom: mix('bottom') } : null;
+    this.stage.compose(this.area);
     // Everyone at the table stays sharp; what lies further off softens.
     this.stage.setBackground(cam.position.distanceTo(tmpV) + 11, 26);
-    // The hand is laid out for the field of view being blended to: scale it to the current one so
-    // it keeps its size on screen meanwhile (cards near the camera's axis scale with tan(fov / 2)).
-    const s = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)) / Math.tan(THREE.MathUtils.degToRad(this.camFov / 2));
+    // The hand is laid out for the whole screen and the field of view being blended to: scale and move it
+    // so that it keeps its size and place on screen meanwhile.
+    const { left, top, right, bottom } = this.area ?? full;
+    const focal = (height: number, fov: number) => height / 2 / Math.tan(THREE.MathUtils.degToRad(fov / 2));
+    const now = focal(bottom - top, cam.fov);
+    const s = focal(full.bottom, this.camFov) / now;
     this.handGroup.scale.set(s, s, 1);
+    this.handGroup.position.set((((full.right - left - right) / 2) * HAND_DEPTH) / now, (((top + bottom - full.bottom) / 2) * HAND_DEPTH) / now, 0);
   }
 
   // ═══════════════════════════════ frame ═══════════════════════════════
@@ -1652,7 +1708,7 @@ export class Board {
       this.menuCheer += dt;
       if (this.menuCheer > 6 && !this.room) {
         this.menuCheer = 0;
-        const s = Math.floor(Math.random() * 4);
+        const s = 1 + Math.floor(Math.random() * 3);
         const r = Math.random();
         if (r < 0.45) void this.playSip(s, false);
         else if (r < 0.75) this.avatars[s]?.celebrate();
@@ -1661,10 +1717,12 @@ export class Board {
       // A slow sweep to and fro in front of the terrace, the sea and the café behind the table.
       this.menuTime += dt;
       const angle = 0.15 - 0.5 * Math.cos(this.menuTime * 0.075);
-      const r = 20.2;
+      const tall = this.stage.width / this.stage.height < 0.8;
+      // (On wide screens far enough back for the friends to fit between the two panels.)
+      const r = tall ? 20.2 : 23.5;
       this.camPos.set(Math.sin(angle) * r, 6.9 + 0.5 * Math.sin(this.menuTime * 0.11), Math.cos(angle) * r);
-      this.camTarget.set(0, 0.7, 0);
-      this.camFov = this.stage.width / this.stage.height < 0.8 ? 58 : 40;
+      this.camTarget.set(0, tall ? 0.7 : 1.1, 0);
+      this.camFov = tall ? 58 : 40;
     }
     if (this.camBlend < 1) {
       this.camBlend = Math.min(1, this.camBlend + dt / 1.4);

@@ -290,7 +290,7 @@ export class VoiceChat {
     this.openingMic = false;
     if (ok || !this.state.joined) return;
     this.stopLocal();
-    this.state = { ...this.state, hasMic: false, muted: true, error: 'The microphone stopped — tap 🚫 to turn it back on.' };
+    this.state = { ...this.state, hasMic: false, muted: true, error: 'The microphone stopped — tap its button to turn it back on.' };
     this.net.socket.emit('voice:mute', { muted: true });
     this.emit();
   }

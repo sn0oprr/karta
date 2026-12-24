@@ -3,7 +3,18 @@ import { AVATAR_COLORS, CHAT_MAX, type ChatMessage, EMOTES, type EmoteId, type G
 import { sfx } from '../sfx';
 import { VoiceChat } from '../voice';
 import { h, modal } from './dom';
+import { type IconName, icon } from './icons';
 import { miniCard } from './miniCard';
+
+/** The heading of a panel over the table, with its close button. */
+export function popHead(sign: IconName, title: string, close: () => void): HTMLElement {
+  return h(
+    'div',
+    { class: 'pop-head' },
+    h('div', { class: 'title' }, icon(sign), title),
+    h('button', { class: 'btn small ghost icon-btn', title: 'Close', onclick: close }, icon('close')),
+  );
+}
 
 // ───────────────────────────── chat ─────────────────────────────
 
@@ -31,14 +42,9 @@ export class ChatPanel {
     this.el = h(
       'div',
       { class: 'panel chat hidden' },
-      h(
-        'div',
-        { class: 'row', style: 'justify-content:space-between' },
-        h('div', { class: 'label', style: 'margin:0' }, '💬 Table chat'),
-        h('button', { class: 'btn small ghost icon-btn', onclick: () => this.toggle(false) }, '✕'),
-      ),
+      popHead('chat', 'Table chat', () => this.toggle(false)),
       this.log,
-      h('div', { class: 'row' }, h('div', { class: 'grow' }, this.input), h('button', { class: 'btn small blue', onclick: submit }, 'Send')),
+      h('div', { class: 'row' }, h('div', { class: 'grow' }, this.input), h('button', { class: 'btn blue icon-btn send', title: 'Send', onclick: submit }, icon('send'))),
     );
   }
 
@@ -103,7 +109,7 @@ export class EmotePicker {
     this.el = h(
       'div',
       { class: 'panel emotes hidden' },
-      h('div', { class: 'label' }, 'Quick reactions'),
+      popHead('smile', 'Quick reactions', () => this.toggle(false)),
       h(
         'div',
         { class: 'emote-grid' },
@@ -116,7 +122,8 @@ export class EmotePicker {
                 this.toggle(false);
               },
             },
-            `${e.icon} ${e.text}`,
+            h('span', { class: 'face' }, e.icon),
+            h('span', null, e.text),
           ),
         ),
       ),
@@ -134,7 +141,7 @@ export class EmotePicker {
 export class VoicePanel {
   readonly el: HTMLElement;
   private open = false;
-  private body = h('div', { style: 'display:flex;flex-direction:column;gap:8px' });
+  private body = h('div', { class: 'voice-body' });
   private levelEls = new Map<string, HTMLElement>();
   private room: RoomView | null = null;
 
@@ -142,12 +149,7 @@ export class VoicePanel {
     this.el = h(
       'div',
       { class: 'panel voice-panel hidden' },
-      h(
-        'div',
-        { class: 'row', style: 'justify-content:space-between' },
-        h('div', { class: 'label', style: 'margin:0' }, '🎧 Voice chat'),
-        h('button', { class: 'btn small ghost icon-btn', onclick: () => this.toggle(false) }, '✕'),
-      ),
+      popHead('headset', 'Voice chat', () => this.toggle(false)),
       this.body,
     );
     voice.onChange(() => this.render());
@@ -190,7 +192,7 @@ export class VoicePanel {
         h(
           'button',
           { class: 'btn teal', disabled: v.joining, onclick: () => void this.voice.join() },
-          v.joining ? 'Connecting…' : '🎙️ Join voice chat',
+          ...(v.joining ? ['Connecting…'] : [icon('mic'), 'Join voice chat']),
         ),
         ...(v.error ? [h('div', { class: 'muted' }, v.error)] : []),
       );
@@ -199,7 +201,7 @@ export class VoicePanel {
     const rows: HTMLElement[] = [];
     const me = room?.you.id;
     if (v.audioBlocked) {
-      rows.push(h('button', { class: 'btn teal', onclick: () => this.voice.resumeAudio() }, '🔊 Tap to hear everyone'));
+      rows.push(h('button', { class: 'btn teal', onclick: () => this.voice.resumeAudio() }, icon('sound'), 'Tap to hear everyone'));
     }
     for (const m of room?.voice ?? []) {
       const level = h('i', { style: { height: '0%' } });
@@ -212,7 +214,13 @@ export class VoicePanel {
           'div',
           { class: 'voice-row' },
           h('span', { class: 'level' }, level),
-          h('span', { class: 'nm' }, `${this.nameOf(m.id)}${isMe ? ' (you)' : ''}`, m.muted ? ' 🔇' : '', status ? h('span', { class: 'muted' }, ` · ${status}`) : null),
+          h(
+            'span',
+            { class: 'nm' },
+            h('span', null, `${this.nameOf(m.id)}${isMe ? ' (you)' : ''}`),
+            m.muted ? icon('micOff') : null,
+            status ? h('span', { class: 'muted' }, status) : null,
+          ),
           !isMe && info && VoiceChat.canSetVolume
             ? h('input', {
                 type: 'range',
@@ -227,8 +235,8 @@ export class VoicePanel {
           !isMe && info
             ? h(
                 'button',
-                { class: 'btn small ghost icon-btn', title: 'Mute for me', onclick: () => this.voice.togglePeerMute(m.id) },
-                info.muted ? '🔈' : '🔊',
+                { class: 'btn small ghost icon-btn', title: info.muted ? 'Unmute for me' : 'Mute for me', onclick: () => this.voice.togglePeerMute(m.id) },
+                icon(info.muted ? 'mute' : 'sound'),
               )
             : null,
         ),
@@ -242,10 +250,11 @@ export class VoicePanel {
         h(
           'button',
           { class: `btn small ${v.muted ? 'mic-off' : 'mic-on'}`, onclick: () => this.voice.toggleMute() },
-          !v.hasMic ? '🚫 Enable mic' : v.muted ? '🔇 Unmute' : '🎙️ Mute',
+          icon(v.hasMic && !v.muted ? 'mic' : 'micOff'),
+          !v.hasMic ? 'Enable mic' : v.muted ? 'Unmute' : 'Mute',
         ),
-        h('button', { class: 'btn small ghost', onclick: () => this.voice.toggleDeafen() }, v.deafened ? '🔈 Undeafen' : '🎧 Deafen'),
-        h('button', { class: 'btn small coral', onclick: () => this.voice.leave() }, 'Leave'),
+        h('button', { class: 'btn small ghost', onclick: () => this.voice.toggleDeafen() }, icon(v.deafened ? 'headsetOff' : 'headset'), v.deafened ? 'Undeafen' : 'Deafen'),
+        h('button', { class: 'btn small ghost', onclick: () => this.voice.leave() }, 'Leave'),
       ),
       h('div', { class: 'muted' }, v.hasMic ? (v.muted ? 'Hold V to talk while muted.' : 'Your mic is live.') : v.error ?? 'Listening only.'),
     );
@@ -355,7 +364,7 @@ export function showRules(game: GameKind = 'chkobba') {
       null,
       h('li', null, 'Hover a card to preview what it captures; click to play it. On touch screens: tap to select, tap again to play.'),
       h('li', null, 'Keys ', h('span', { class: 'kbd' }, '1'), ' ', h('span', { class: 'kbd' }, '2'), ' ', h('span', { class: 'kbd' }, '3'), ' select a card, ', h('span', { class: 'kbd' }, 'Enter'), ' plays it.'),
-      h('li', null, 'Tap your drink on the table (or press ', h('span', { class: 'kbd' }, 'D'), ') to take a sip — or a puff of chicha. Change your order and your character with the ☕ button.'),
+      h('li', null, 'Tap your drink on the table (or press ', h('span', { class: 'kbd' }, 'D'), ') to take a sip — or a puff of chicha. Change your order and your character with the button that shows your drink.'),
       h('li', null, 'In voice chat, hold ', h('span', { class: 'kbd' }, 'V'), ' to talk while muted.'),
     ),
   );

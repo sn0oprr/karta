@@ -1,11 +1,15 @@
-import { SUITS, type Suit, isRed, suitName, suitSymbol } from '../../shared/cards';
-import { type AuctionCall, BID_STEP, type ContractValue, MAX_BID, auctionOptions, contractLabel } from '../../shared/belote';
+import { SUITS, type Suit, suitName } from '../../shared/cards';
+import { type AuctionCall, BID_STEP, type Contract, type ContractValue, MAX_BID, auctionOptions } from '../../shared/belote';
 import type { RoomView } from '../../shared/protocol';
 import { teamOf } from '../../shared/teams';
 import { sfx } from '../sfx';
 import { h } from './dom';
+import { icon, suitIcon } from './icons';
 
 const valueText = (v: ContractValue) => (v === 'kabbout' ? 'Kabbout' : String(v));
+
+/** A contract as words and the suit's own sign: 110 ♥. */
+export const contractText = (c: Pick<Contract, 'value' | 'suit'>) => [`${valueText(c.value)} `, suitIcon(c.suit)];
 
 /**
  * The Belote auction for the local player: choose a value (90 to 160, or Kabbout) and click the trump suit to
@@ -55,7 +59,7 @@ export class BidPanel {
       const sur: HTMLButtonElement = h('button', { class: 'btn coral bid-surcontre', onclick: () => void choose({ type: 'surcontre' }, sur) }, 'Surcontre ×4');
       this.el.replaceChildren(
         h('div', { class: 'bid-title' }, 'Contré!'),
-        h('div', { class: 'bid-sub' }, `${g.coincheBy === null ? 'They' : name(g.coincheBy)} doubled ${contractLabel(contract)}. Double again?`),
+        h('div', { class: 'bid-sub' }, `${g.coincheBy === null ? 'They' : name(g.coincheBy)} doubled `, ...contractText(contract), '. Double again?'),
         h('div', { class: 'bid-actions' }, sur, pass),
       );
       this.el.classList.remove('hidden');
@@ -68,13 +72,13 @@ export class BidPanel {
     if (o.kabbout) values.push('kabbout');
     let index = 0;
     const valueEl = h('div', { class: 'bid-value' });
-    const down: HTMLButtonElement = h('button', { class: 'btn small ghost bid-step', title: 'Lower', onclick: () => step(-1) }, '−');
-    const up: HTMLButtonElement = h('button', { class: 'btn small ghost bid-step', title: 'Higher', onclick: () => step(1) }, '+');
+    const down: HTMLButtonElement = h('button', { class: 'btn small ghost bid-step', title: 'Lower', onclick: () => step(-1) }, icon('minus'));
+    const up: HTMLButtonElement = h('button', { class: 'btn small ghost bid-step', title: 'Higher', onclick: () => step(1) }, icon('plus'));
     const suitButtons = SUITS.map((suit: Suit) => {
       const btn: HTMLButtonElement = h(
         'button',
-        { class: `btn bid-suit ${isRed(suit) ? 'red' : 'black'}`, onclick: () => void choose({ type: 'bid', value: values[index]!, suit }, btn) },
-        suitSymbol(suit),
+        { class: 'btn bid-suit', onclick: () => void choose({ type: 'bid', value: values[index]!, suit }, btn) },
+        suitIcon(suit),
       );
       return { suit, btn };
     });
@@ -94,8 +98,8 @@ export class BidPanel {
       refresh();
     };
 
-    const sub = contract ? `Best bid: ${contractLabel(contract)} (${name(contract.seat)})` : 'Nobody has bid yet: 90 or more, or pass.';
-    const children: HTMLElement[] = [h('div', { class: 'bid-title' }, 'Your bid'), h('div', { class: 'bid-sub' }, sub)];
+    const sub = contract ? ['Best bid: ', ...contractText(contract), ` (${name(contract.seat)})`] : ['Nobody has bid yet: 90 or more, or pass.'];
+    const children: HTMLElement[] = [h('div', { class: 'bid-title' }, 'Your bid'), h('div', { class: 'bid-sub' }, ...sub)];
     if (values.length > 0) {
       refresh();
       children.push(h('div', { class: 'bid-stepper' }, down, valueEl, up), h('div', { class: 'bid-actions suits' }, ...suitButtons.map((b) => b.btn)));

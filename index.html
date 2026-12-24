@@ -3,17 +3,61 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
-    <meta name="theme-color" content="#1f62b5" />
+    <meta name="theme-color" content="#17224f" />
     <meta name="description" content="Karta — play Chkobba, Belote and other Tunisian card games online with friends. Teams of two, voice chat, spectators." />
     <meta property="og:title" content="Karta — Chkobba &amp; Belote online" />
     <meta property="og:description" content="Join my table! Chkobba or Belote with voice chat." />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <title>Karta · Chkobba &amp; Belote</title>
+    <style>
+      /* Shown while the café is being set up (here, so that it needs nothing else to load). */
+      body {
+        margin: 0;
+        background: #17224f;
+      }
+      #splash {
+        position: fixed;
+        inset: 0;
+        z-index: 3;
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        padding: 24px;
+        background: radial-gradient(circle at 50% 46%, #2c4a98, #17224f 62%);
+        color: #faf6ea;
+        font: 500 17px/1.5 system-ui, sans-serif;
+        text-align: center;
+        transition: opacity 0.7s ease;
+      }
+      #splash.gone {
+        opacity: 0;
+        pointer-events: none;
+      }
+      #splash img {
+        animation: splash 1.6s ease-in-out infinite alternate;
+      }
+      @keyframes splash {
+        from {
+          transform: scale(0.94) rotate(-6deg);
+        }
+        to {
+          transform: scale(1.04) rotate(6deg);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #splash img {
+          animation: none;
+        }
+      }
+    </style>
   </head>
   <body>
     <div id="stage"></div>
     <div id="ui"></div>
-    <noscript>Karta needs JavaScript to run.</noscript>
+    <div id="splash">
+      <img src="/favicon.svg" alt="Karta" width="112" height="112" />
+      <noscript>Karta needs JavaScript to run.</noscript>
+    </div>
     <script type="module" src="/src/client/main.ts"></script>
   </body>
 </html>

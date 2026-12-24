@@ -1,10 +1,11 @@
-import { suitName, suitSymbol } from '../../shared/cards';
+import { suitName } from '../../shared/cards';
 import { teamOf } from '../../shared/chkobba';
 import { contractLabel } from '../../shared/belote';
 import type { BeloteView, RoomView } from '../../shared/protocol';
 import type { Rect } from '../game3d/viewFit';
 import { sfx } from '../sfx';
 import { copyText, h, toast } from './dom';
+import { icon, suitIcon } from './icons';
 import { miniCard } from './miniCard';
 
 export interface HudActions {
@@ -28,26 +29,31 @@ export function teamNames(room: RoomView, team: number): string {
     .join(' & ');
 }
 
-/** In-game heads-up display: scoreboard, turn banner, buttons. */
 /** The stylesheet's phone layouts: a narrow screen, or a short one held sideways. */
 const COMPACT = '(max-width: 720px), (max-height: 500px) and (orientation: landscape)';
 
+/** In-game heads-up display: scoreboard, turn banner, buttons. */
 export class Hud {
   readonly el: HTMLElement;
   private scoreA = h('div', { class: 'pts' }, '0');
   private scoreB = h('div', { class: 'pts' }, '0');
-  private teamA = h('div', { class: 'score-team a' }, this.scoreA);
-  private teamB = h('div', { class: 'score-team b' }, this.scoreB);
   private namesA = h('div', { class: 'names' });
   private namesB = h('div', { class: 'names' });
+  private teamA = h('div', { class: 'score-team a' }, this.namesA, this.scoreA);
+  private teamB = h('div', { class: 'score-team b' }, this.namesB, this.scoreB);
   private mid = h('div', { class: 'score-mid' });
-  private banner = h('div', { class: 'turn-banner hidden-soft' });
+  private bannerWords = h('span', { class: 'txt' });
+  private bannerSeconds = h('span');
+  private bannerClock = h('span', { class: 'clock hidden' }, icon('clock'), this.bannerSeconds);
+  private banner = h('div', { class: 'turn-banner hidden-soft' }, this.bannerWords, this.bannerClock);
   /** Fixed place reserved for the banner, so the camera keeps the cards out of it whatever it says. */
   private bannerSlot = h('div', { class: 'banner-slot' }, this.banner);
   /** Measures what the banner may say, to check it fits in its slot. */
-  private bannerProbe = h('div', { class: 'turn-banner banner-probe', 'aria-hidden': 'true' });
+  private probeWords = h('span', { class: 'txt' });
+  private probeClock = h('span', { class: 'clock' }, icon('clock'), h('span', null, '60s'));
+  private bannerProbe = h('div', { class: 'turn-banner banner-probe', 'aria-hidden': 'true' }, this.probeWords, this.probeClock);
   /** Everything the banner can say in this game, in its short (phone) wording. */
-  private bannerTexts: string[] = [];
+  private bannerTexts: { words: string; timed: boolean }[] = [];
   private bannerFitKey = '';
   private top: HTMLElement;
   private bottom: HTMLElement;
@@ -69,31 +75,30 @@ export class Hud {
   private seatMenuOpen = false;
   private lastTurnKey = '';
   private code = '';
+  private micRing = '0';
 
   constructor(private readonly actions: HudActions) {
-    this.teamA.append(this.namesA);
-    this.teamB.append(this.namesB);
     setInterval(() => this.tickCountdown(), 250);
     this.codeChip.addEventListener('click', async () => {
-      if (await copyText(`${location.origin}/room/${this.code}`)) toast('Invite link copied!');
+      if (await copyText(`${location.origin}/room/${this.code}`)) toast('Invite link copied', 'done');
     });
     this.lastTrickBtn = h(
       'button',
-      { class: 'btn ghost icon-btn small hidden', title: 'Look at the last trick', onclick: () => this.toggleLastTrick() },
-      '🃏',
+      { class: 'btn glass icon-btn small hidden', title: 'Look at the last trick', onclick: () => this.toggleLastTrick() },
+      icon('cards'),
     );
     this.soundBtn = h(
       'button',
       {
-        class: 'btn ghost icon-btn small',
+        class: 'btn glass icon-btn small',
         title: 'Sound effects',
         onclick: () => {
           sfx.unlock();
           sfx.setMuted(!sfx.muted);
-          this.soundBtn.textContent = sfx.muted ? '🔇' : '🔊';
+          this.soundBtn.replaceChildren(icon(sfx.muted ? 'mute' : 'sound'));
         },
       },
-      sfx.muted ? '🔇' : '🔊',
+      icon(sfx.muted ? 'mute' : 'sound'),
     );
     const top = h(
       'div',
@@ -101,7 +106,7 @@ export class Hud {
       h(
         'div',
         { class: 'hud-left' },
-        h('button', { class: 'btn coral icon-btn small', title: 'Leave table', onclick: () => actions.leave() }, '⟵'),
+        h('button', { class: 'btn glass icon-btn small', title: 'Leave table', onclick: () => actions.leave() }, icon('back')),
         h(
           'div',
           { class: 'scoreboard' },
@@ -116,17 +121,17 @@ export class Hud {
         this.codeChip,
         this.lastTrickBtn,
         this.soundBtn,
-        h('button', { class: 'btn ghost icon-btn small', title: 'How to play', onclick: () => actions.rules() }, '?'),
+        h('button', { class: 'btn glass icon-btn small', title: 'How to play', onclick: () => actions.rules() }, icon('help')),
       ),
     );
-    this.chatBtn = h('button', { class: 'btn ghost icon-btn', title: 'Chat', onclick: () => actions.toggleChat() }, '💬', this.chatCount);
-    this.cafeBtn = h(
-      'button',
-      { class: 'btn ghost icon-btn cafe-btn', title: 'Café: your order and your character', onclick: () => actions.toggleCafe() },
-      '☕',
-    );
-    this.voiceBtn = h('button', { class: 'btn teal icon-btn voice-btn', title: 'Join voice chat', onclick: () => actions.toggleVoice() }, '🎧');
-    this.micBtn = h('button', { class: 'btn icon-btn hidden', title: 'Microphone (hold V to talk)', onclick: () => actions.toggleMic() }, '🎙️');
+    this.chatBtn = h('button', { class: 'btn glass icon-btn', title: 'Chat', onclick: () => actions.toggleChat() }, icon('chat'), this.chatCount);
+    this.cafeBtn = h('button', {
+      class: 'btn glass icon-btn cafe-btn',
+      title: 'Café: your order and your character',
+      onclick: () => actions.toggleCafe(),
+    });
+    this.voiceBtn = h('button', { class: 'btn teal icon-btn voice-btn', title: 'Join voice chat', onclick: () => actions.toggleVoice() }, icon('headset'));
+    this.micBtn = h('button', { class: 'btn icon-btn mic-btn hidden', title: 'Microphone (hold V to talk)', onclick: () => actions.toggleMic() }, icon('mic'));
     const bottom = h(
       'div',
       { class: 'hud-bottom' },
@@ -134,7 +139,7 @@ export class Hud {
         'div',
         { class: 'dock' },
         this.chatBtn,
-        h('button', { class: 'btn ghost icon-btn', title: 'Reactions', onclick: () => actions.toggleEmotes() }, '😄'),
+        h('button', { class: 'btn glass icon-btn', title: 'Reactions', onclick: () => actions.toggleEmotes() }, icon('smile')),
         this.cafeBtn,
       ),
       h('div', { class: 'dock' }, this.micBtn, this.voiceBtn),
@@ -155,7 +160,7 @@ export class Hud {
    * a long name), it gets a row of its own instead, for the whole game so the camera framing stays.
    */
   private fitBanner() {
-    const key = `${window.innerWidth}x${window.innerHeight}|${this.el.classList.contains('voice-on')}|${this.bannerTexts.join('|')}`;
+    const key = `${window.innerWidth}x${window.innerHeight}|${this.el.classList.contains('voice-on')}|${this.bannerTexts.map((t) => `${t.words}${t.timed}`).join('|')}`;
     if (key === this.bannerFitKey) return;
     if (!this.bannerTexts.length) {
       // Spectating: no banner.
@@ -165,7 +170,8 @@ export class Hud {
     }
     let need = 0;
     for (const t of this.bannerTexts) {
-      this.bannerProbe.textContent = t;
+      this.probeWords.textContent = t.words;
+      this.probeClock.classList.toggle('hidden', !t.timed);
       need = Math.max(need, this.bannerProbe.offsetWidth);
     }
     if (need === 0) return; // not on screen yet
@@ -193,15 +199,15 @@ export class Hud {
     return out;
   }
 
-  private bannerText = '';
   private deadline: number | null = null;
   private turnSeconds = 0;
 
   private tickCountdown() {
+    this.bannerClock.classList.toggle('hidden', this.deadline === null);
     if (this.deadline === null) return;
     // The server starts the clock once the table has finished animating; until then, show the full time.
     const left = Math.max(0, Math.min(this.turnSeconds, Math.ceil((this.deadline - Date.now()) / 1000)));
-    this.banner.textContent = `${this.bannerText}  ⏱ ${left}s`;
+    this.bannerSeconds.textContent = `${left}s`;
     this.banner.classList.toggle('urgent', left <= 5);
   }
 
@@ -216,6 +222,7 @@ export class Hud {
     const g = room.game;
     const belote = g?.kind === 'belote' && room.phase !== 'lobby';
     this.lastTrickBtn.classList.toggle('hidden', !belote);
+    this.el.classList.toggle('belote', belote);
     const last = belote && room.phase === 'playing' ? (g as BeloteView).lastTrick : null;
     this.lastTrickBtn.disabled = !last;
     if (!last) {
@@ -228,7 +235,7 @@ export class Hud {
     this.lastTrickKey = key;
     const name = (seat: number) => (seat === room.you.seat ? 'You' : (room.seats[seat]?.name ?? '?'));
     this.lastTrickPanel.replaceChildren(
-      h('div', { class: 'label' }, 'Last trick'),
+      h('div', { class: 'label' }, icon('cards'), 'Last trick'),
       h(
         'div',
         { class: 'last-trick-cards' },
@@ -237,9 +244,9 @@ export class Hud {
     );
   }
 
-  /** The café button shows what you are drinking. */
-  setDrink(icon: string) {
-    this.cafeBtn.textContent = icon;
+  /** The café button shows what you are drinking (its picture, when one can be drawn). */
+  setDrink(picture: HTMLImageElement | null) {
+    this.cafeBtn.replaceChildren(picture ?? icon('cup'));
   }
 
   setUnread(n: number) {
@@ -248,25 +255,30 @@ export class Hud {
   }
 
   setMicLevel(level: number) {
-    this.micBtn.style.boxShadow = level > 0.06 ? `0 5px 0 var(--ink), 0 0 0 ${Math.round(3 + level * 9)}px rgba(63,185,80,.55)` : '';
+    // A ring round the button swells with the voice.
+    const ring = level > 0.06 ? (0.25 + level * 0.75).toFixed(2) : '0';
+    if (ring === this.micRing) return;
+    this.micRing = ring;
+    this.micBtn.style.setProperty('--level', ring);
   }
 
   setVoice(joined: boolean, muted: boolean, hasMic: boolean) {
-    this.voiceBtn.textContent = joined ? '📞' : '🎧';
+    this.voiceBtn.replaceChildren(icon(joined ? 'voice' : 'headset'));
     this.voiceBtn.title = joined ? 'Voice chat (connected)' : 'Join voice chat';
     this.voiceBtn.classList.toggle('teal', !joined);
+    this.voiceBtn.classList.toggle('glass', joined);
     this.micBtn.classList.toggle('hidden', !joined);
     this.el.classList.toggle('voice-on', joined);
     this.fitBanner();
     this.micBtn.classList.toggle('mic-on', joined && !muted);
     this.micBtn.classList.toggle('mic-off', joined && muted);
-    this.micBtn.textContent = !hasMic ? '🚫' : muted ? '🔇' : '🎙️';
+    this.micBtn.replaceChildren(icon(hasMic && !muted ? 'mic' : 'micOff'));
   }
 
   /** Updates scores / banner from the room as displayed on the board. */
   update(room: RoomView, opts: { myTurnReady: boolean; busy: boolean; clockOffset: number }) {
     this.code = room.code;
-    this.codeChip.textContent = `${room.settings.privacy === 'private' ? '🔒' : '#'} ${room.code}`;
+    this.codeChip.replaceChildren(icon(room.settings.privacy === 'private' ? 'lock' : 'link'), room.code);
     this.syncLastTrick(room);
     const g = room.game;
     const n = room.seats.length;
@@ -292,26 +304,25 @@ export class Hud {
     const contract = g?.kind === 'belote' ? g.contract : null;
     const coinche = g?.kind === 'belote' ? g.coinche : 1;
     const takers = contract && g?.kind === 'belote' && g.stage !== 'bidding' ? teamOf(contract.seat) : null;
-    const contractInfo = (): HTMLElement[] => {
-      if (!contract) return g ? [h('div', null, `hand ${g.round}`)] : [];
-      const value = contract.value === 'kabbout' ? 'Kabbout' : String(contract.value);
-      return [
+    const target = room.settings.targetScore;
+    if (contract) {
+      this.mid.title = `${takers === null ? 'Best bid' : 'Contract'}: ${contractLabel(contract)}${coinche > 1 ? `, doubled ×${coinche}` : ''} — ${suitName(contract.suit)} as trumps`;
+      this.mid.replaceChildren(
         h(
           'div',
-          {
-            class: 'contract',
-            title: `${takers === null ? 'Best bid' : 'Contract'}: ${contractLabel(contract)}${coinche > 1 ? `, doubled ×${coinche}` : ''} — ${suitName(contract.suit)} as trumps`,
-          },
-          h('span', { class: 'value' }, value),
-          h('span', { class: `trump suit-${contract.suit}` }, suitSymbol(contract.suit)),
-          ...(coinche > 1 ? [h('span', { class: 'coinche' }, `×${coinche}`)] : []),
+          { class: 'main' },
+          contract.value === 'kabbout' ? 'Kabbout' : String(contract.value),
+          suitIcon(contract.suit),
+          coinche > 1 ? h('span', { class: 'coinche' }, `×${coinche}`) : null,
         ),
-      ];
-    };
-    this.mid.replaceChildren(h('div', null, 'to'), h('div', { class: 'target' }, String(room.settings.targetScore)), ...contractInfo());
+        h('div', { class: 'sub' }, `to ${target}`),
+      );
+    } else {
+      this.mid.title = `The first to ${target} wins`;
+      this.mid.replaceChildren(h('div', { class: 'main' }, h('small', null, 'to'), String(target)), g ? h('div', { class: 'sub' }, `hand ${g.round}`) : '');
+    }
     for (const [t, el] of [[0, this.teamA], [1, this.teamB]] as const) {
       el.classList.toggle('taker', takers === t);
-      if (takers === t && contract) el.dataset.trump = suitSymbol(contract.suit);
       el.title =
         takers === t && contract
           ? contract.value === 'kabbout'
@@ -339,8 +350,7 @@ export class Hud {
     const key = `${text}|${mine}`;
     if (key !== this.lastTurnKey) {
       this.lastTurnKey = key;
-      this.bannerText = text;
-      this.banner.textContent = text;
+      this.bannerWords.textContent = text;
       this.banner.classList.toggle('mine', mine);
       this.banner.classList.toggle('hidden-soft', !text);
     }
@@ -348,14 +358,14 @@ export class Hud {
     this.turnSeconds = room.settings.turnSeconds;
     this.tickCountdown();
     // The short wordings above (with the longest countdown), for checking where the banner fits.
-    const clock = room.settings.turnSeconds > 0 ? `  ⏱ ${room.settings.turnSeconds}s` : '';
+    const timed = room.settings.turnSeconds > 0;
     this.bannerTexts =
       my === null
         ? []
         : [
-            `Your turn!${clock}`,
-            ...(room.settings.game === 'belote' ? [`Your bid?${clock}`, `Surcontre?${clock}`] : []),
-            ...room.seats.flatMap((p, i) => (p && i !== my ? [`${p.name}…`] : [])),
+            { words: 'Your turn!', timed },
+            ...(room.settings.game === 'belote' ? ['Your bid?', 'Surcontre?'].map((words) => ({ words, timed })) : []),
+            ...room.seats.flatMap((p, i) => (p && i !== my ? [{ words: `${p.name}…`, timed: false }] : [])),
           ];
     this.fitBanner();
 
@@ -379,14 +389,15 @@ export class Hud {
                 this.actions.takeSeat(i);
               },
             },
-            `${p!.bot ? '🤖' : '💤'} ${p!.name}`,
+            icon(p!.bot ? 'bot' : 'moon'),
+            p!.name,
           ),
         ),
       );
       this.spectatorBar.replaceChildren(
-        h('button', { class: 'btn small ghost icon-btn', title: 'Rotate view', onclick: () => this.actions.rotateView(-1) }, '⟲'),
-        h('span', { class: 'chip' }, '👀 Spectating'),
-        h('button', { class: 'btn small ghost icon-btn', title: 'Rotate view', onclick: () => this.actions.rotateView(1) }, '⟳'),
+        h('button', { class: 'btn small glass icon-btn', title: 'Rotate view', onclick: () => this.actions.rotateView(-1) }, icon('turnLeft')),
+        h('span', { class: 'chip' }, icon('eye'), 'Spectating'),
+        h('button', { class: 'btn small glass icon-btn', title: 'Rotate view', onclick: () => this.actions.rotateView(1) }, icon('turnRight')),
         ...(takeable.length
           ? [
               h(
@@ -399,7 +410,8 @@ export class Hud {
                     menu.classList.toggle('hidden', !this.seatMenuOpen);
                   },
                 },
-                '🪑 Take a seat',
+                icon('chair'),
+                'Take a seat',
               ),
             ]
           : []),

@@ -3,13 +3,16 @@ import { AVATAR_COLORS, EMOTES, type RoomView } from '../../shared/protocol';
 import type { Board } from '../game3d/board';
 import type { Stage } from '../game3d/stage';
 import { type Pt2, type Rect, overlapArea, polygonRectOverlap } from '../game3d/viewFit';
-import { h } from './dom';
+import { type Child, h } from './dom';
+import { type IconName, icon } from './icons';
 
 interface Tag {
   el: HTMLElement;
   pill: HTMLElement;
   nameEl: HTMLElement;
   icons: HTMLElement;
+  /** Which icons those are. */
+  signs: string;
   dot: HTMLElement;
   flag: HTMLElement;
   timer: SVGSVGElement;
@@ -40,6 +43,8 @@ interface Candidate {
 }
 
 const SVGNS = 'http://www.w3.org/2000/svg';
+/** Length of the turn timer's ring. */
+const RING = 2 * Math.PI * 9;
 const GAP = 4;
 const EDGE = 4;
 
@@ -78,24 +83,17 @@ export class SeatTags {
     const timer = document.createElementNS(SVGNS, 'svg');
     timer.setAttribute('viewBox', '0 0 24 24');
     timer.classList.add('timer-ring');
-    const bg = document.createElementNS(SVGNS, 'circle');
-    bg.setAttribute('cx', '12');
-    bg.setAttribute('cy', '12');
-    bg.setAttribute('r', '9');
-    bg.setAttribute('fill', 'none');
-    bg.setAttribute('stroke', 'rgba(29,27,46,.15)');
-    bg.setAttribute('stroke-width', '4');
-    const fg = document.createElementNS(SVGNS, 'circle');
-    fg.setAttribute('cx', '12');
-    fg.setAttribute('cy', '12');
-    fg.setAttribute('r', '9');
-    fg.setAttribute('fill', 'none');
-    fg.setAttribute('stroke', '#d7263d');
-    fg.setAttribute('stroke-width', '4');
-    fg.setAttribute('stroke-linecap', 'round');
-    fg.setAttribute('transform', 'rotate(-90 12 12)');
-    fg.setAttribute('stroke-dasharray', `${2 * Math.PI * 9}`);
-    timer.append(bg, fg);
+    const [track, left] = [0, 1].map(() => {
+      const c = document.createElementNS(SVGNS, 'circle');
+      c.setAttribute('cx', '12');
+      c.setAttribute('cy', '12');
+      c.setAttribute('r', '9');
+      return c;
+    }) as [SVGCircleElement, SVGCircleElement];
+    left.classList.add('left');
+    left.setAttribute('transform', 'rotate(-90 12 12)');
+    left.setAttribute('stroke-dasharray', String(RING));
+    timer.append(track, left);
     timer.style.display = 'none';
     const thinking = h('span', { class: 'thinking hidden' }, h('i'), h('i'), h('i'));
     const pill = h('div', { class: 'tag-pill' }, dot, flag, nameEl, thinking, icons, timer);
@@ -106,10 +104,11 @@ export class SeatTags {
       pill,
       nameEl,
       icons,
+      signs: '',
       dot,
       flag,
       timer,
-      timerCircle: fg,
+      timerCircle: left,
       bubble: null,
       bubbleTimer: null,
       thinking,
@@ -137,7 +136,7 @@ export class SeatTags {
       }
       // Anything that changes the label's size has it measured again.
       const sizeKey = () =>
-        `${tag.el.style.display}|${tag.nameEl.textContent}|${tag.icons.textContent}|${tag.thinking.classList.contains('hidden')}`;
+        `${tag.el.style.display}|${tag.nameEl.textContent}|${tag.signs}|${tag.thinking.classList.contains('hidden')}`;
       const before = sizeKey();
       tag.el.style.display = '';
       tag.nameEl.textContent = p.name;
@@ -146,12 +145,15 @@ export class SeatTags {
         tag.flag.classList.remove('hidden');
         tag.flag.style.background = teamOf(s) === 0 ? 'var(--team-a)' : 'var(--team-b)';
       } else tag.flag.classList.add('hidden');
-      const icons: string[] = [];
-      if (p.bot) icons.push('🤖');
-      if (!p.connected) icons.push(p.autopilot ? '💤' : '📶');
+      const signs: IconName[] = [];
+      if (p.bot) signs.push('bot');
+      if (!p.connected) signs.push(p.autopilot ? 'moon' : 'offline');
       const v = this.voiceMembers.get(p.id);
-      if (v !== undefined) icons.push(v ? '🔇' : '🎙️');
-      tag.icons.textContent = icons.join('');
+      if (v !== undefined) signs.push(v ? 'micOff' : 'mic');
+      if (signs.join() !== tag.signs) {
+        tag.signs = signs.join();
+        tag.icons.replaceChildren(...signs.map(icon));
+      }
       const g = room.game;
       const isTurn = !!g && room.phase === 'playing' && g.turn === s;
       tag.el.classList.toggle('turn', isTurn);
@@ -161,7 +163,7 @@ export class SeatTags {
   }
 
   /** Shows a speech bubble over a player (or over the hand for the local player). */
-  bubble(playerId: string, text: string) {
+  bubble(playerId: string, ...content: Child[]) {
     const room = this.room;
     if (!room) return;
     const seat = room.seats.findIndex((p) => p?.id === playerId);
@@ -180,7 +182,7 @@ export class SeatTags {
       spot = this.mySpot;
       host.replaceChildren();
     } else return; // spectators' emotes only show in chat
-    const b = h('div', { class: 'bubble' }, text);
+    const b = h('div', { class: 'bubble' }, ...content);
     host.prepend(b);
     spot.dirty = true;
     const timer = setTimeout(() => {
@@ -313,7 +315,7 @@ export class SeatTags {
     const avoid: Avoid = {
       cards: this.board.cardAreaOnScreen(),
       hand: this.board.handOnScreen(),
-      hud: this.stage.overlay,
+      hud: this.stage.panel ? [...this.stage.overlay, this.stage.panel] : this.stage.overlay,
       labels: [],
       heads: [...heads.values()],
     };
@@ -343,9 +345,8 @@ export class SeatTags {
         const total = room.settings.turnSeconds * 1000;
         const left = g.turnDeadline! + this.clockOffset - Date.now();
         const frac = Math.max(0, Math.min(1, left / total));
-        const len = 2 * Math.PI * 9;
-        tag.timerCircle.setAttribute('stroke-dashoffset', String(len * (1 - frac)));
-        tag.timerCircle.setAttribute('stroke', frac < 0.25 ? '#d7263d' : '#2f7fd6');
+        tag.timerCircle.setAttribute('stroke-dashoffset', String(RING * (1 - frac)));
+        tag.timer.classList.toggle('urgent', frac < 0.25);
       }
 
       this.measure(tag.el, tag.spot, remeasure);

@@ -15,7 +15,9 @@ import {
 import { profile, readPref, saveProfile, writePref } from '../identity';
 import { sfx } from '../sfx';
 import { type ModalHandle, h, modal } from './dom';
+import { icon, spinner } from './icons';
 import { avatarDot } from './lobby';
+import { miniCard } from './miniCard';
 
 export interface HomeActions {
   create: (game: GameKind, mode: GameMode, privacy: RoomPrivacy) => Promise<void>;
@@ -36,7 +38,13 @@ export interface HomeScreen {
   close: () => void;
 }
 
-const PRIVACY_LABEL: Record<RoomPrivacy, string> = { public: '🌍 Public', private: '🔒 Private' };
+/** The two cards fanned on each game's tile. */
+const FAN: Record<GameKind | 'rami', [string, string]> = {
+  chkobba: ['8H', '7D'],
+  belote: ['SK', 'HJ'],
+  rami: ['CQ', 'DA'],
+};
+
 const PRIVACY_HINT: Record<RoomPrivacy, string> = {
   public: 'Listed for everyone: anyone can join from the list.',
   private: 'Listed without its code: only friends with the code or the link get in.',
@@ -58,11 +66,16 @@ function tableName(r: RoomListing): string {
 function statusBadge(r: RoomListing): HTMLElement {
   if (r.phase === 'lobby') {
     return hasOpenSeat(r)
-      ? h('span', { class: 'badge open' }, `👤 ${r.seated}/${r.seats} · waiting`)
-      : h('span', { class: 'badge full' }, `👤 ${r.seats}/${r.seats} · full`);
+      ? h('span', { class: 'badge open' }, icon('users'), `${r.seated}/${r.seats} · waiting`)
+      : h('span', { class: 'badge full' }, icon('users'), `${r.seats}/${r.seats} · full`);
   }
-  if (r.phase === 'gameOver') return h('span', { class: 'badge live' }, '🏁 game over');
-  return h('span', { class: 'badge live' }, `▶ playing · hand ${r.round}`);
+  if (r.phase === 'gameOver') return h('span', { class: 'badge live' }, icon('flag'), 'game over');
+  return h('span', { class: 'badge live' }, icon('play'), `playing · hand ${r.round}`);
+}
+
+/** A game's tile: two of its cards and its name. */
+function gameFace(kind: GameKind | 'rami', name: string, sub: string): HTMLElement[] {
+  return [h('span', { class: 'fan' }, ...FAN[kind].map((id) => miniCard(id, 32))), h('span', null, name), h('span', { class: 'soon' }, sub)];
 }
 
 export function renderHome(actions: HomeActions, opts: { prefillCode?: string; spectate?: boolean } = {}): HomeScreen {
@@ -89,6 +102,14 @@ export function renderHome(actions: HomeActions, opts: { prefillCode?: string; s
     }
   });
 
+  // You, in your colour.
+  const face = h('div');
+  const drawFace = () => {
+    const { name, color, character, skin } = profile;
+    face.replaceChildren(avatarDot({ name, color, character }, 86, actions.portrait(character, skin, color)));
+  };
+  drawFace();
+
   const swatches = h('div', { class: 'swatches' });
   const drawSwatches = () => {
     swatches.replaceChildren(
@@ -103,6 +124,7 @@ export function renderHome(actions: HomeActions, opts: { prefillCode?: string; s
             sfx.play('pop');
             saveProfile({ color: i });
             drawSwatches();
+            drawFace();
             actions.profileChanged();
           },
         }),
@@ -153,7 +175,7 @@ export function renderHome(actions: HomeActions, opts: { prefillCode?: string; s
               drawPrivacy();
             },
           },
-          PRIVACY_LABEL[p],
+          ...(p === 'public' ? [icon('globe'), 'Public'] : [icon('lock'), 'Private']),
         ),
       ),
     );
@@ -161,7 +183,9 @@ export function renderHome(actions: HomeActions, opts: { prefillCode?: string; s
   };
   drawPrivacy();
 
-  const createBtn = h('button', { class: 'btn big blue grow create-btn' }, '🃏 Create a table');
+  const invited = !!opts.prefillCode;
+  // (Gold is for the one thing to press: with an invitation, that is joining.)
+  const createBtn = h('button', { class: `btn big create-btn ${invited ? 'blue' : ''}` }, icon('cards'), 'Create a table');
   createBtn.addEventListener('click', async () => {
     if (busy) return;
     sfx.unlock();
@@ -208,10 +232,10 @@ export function renderHome(actions: HomeActions, opts: { prefillCode?: string; s
   codeInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') void doJoin(false);
   });
-  const joinBtn = h('button', { class: 'btn', onclick: () => void doJoin(false) }, 'Join');
-  const watchBtn = h('button', { class: 'btn ghost', title: 'Watch as a spectator', onclick: () => void doJoin(true) }, '👀 Watch');
+  const joinBtn = h('button', { class: 'btn blue', onclick: () => void doJoin(false) }, 'Join');
+  const watchBtn = h('button', { class: 'btn ghost', title: 'Watch as a spectator', onclick: () => void doJoin(true) }, icon('eye'), 'Watch');
 
-  const rulesBtn = h('button', { class: 'btn small ghost', onclick: () => actions.rules(game) });
+  const rulesBtn = h('button', { class: 'btn small glass', onclick: () => actions.rules(game) });
   const games = h('div', { class: 'game-picker' });
   const drawGames = () => {
     games.replaceChildren(
@@ -231,13 +255,12 @@ export function renderHome(actions: HomeActions, opts: { prefillCode?: string; s
               drawMode();
             },
           },
-          GAME_INFO[k].name,
-          h('span', { class: 'soon' }, GAME_INFO[k].arabic),
+          ...gameFace(k, GAME_INFO[k].name, GAME_INFO[k].arabic),
         ),
       ),
-      h('div', { class: 'game-tile locked' }, 'Rami', h('span', { class: 'soon' }, 'coming soon')),
+      h('div', { class: 'game-tile locked' }, ...gameFace('rami', 'Rami', 'coming soon')),
     );
-    rulesBtn.textContent = `📜 How to play ${GAME_INFO[game].name}`;
+    rulesBtn.replaceChildren(icon('book'), `How to play ${GAME_INFO[game].name}`);
   };
   drawGames();
 
@@ -292,17 +315,17 @@ export function renderHome(actions: HomeActions, opts: { prefillCode?: string; s
     });
     const buttons = hasOpenSeat(r)
       ? [
-          h('button', { class: 'btn ghost', title: 'Watch as a spectator', onclick: () => void attempt(true) }, '👀 Watch'),
-          h('button', { class: 'btn blue', onclick: () => void attempt(false) }, 'Join'),
+          h('button', { class: 'btn ghost', title: 'Watch as a spectator', onclick: () => void attempt(true) }, icon('eye'), 'Watch'),
+          h('button', { class: 'btn', onclick: () => void attempt(false) }, 'Join'),
         ]
-      : [h('button', { class: 'btn blue', onclick: () => void attempt(true) }, '👀 Watch')];
+      : [h('button', { class: 'btn', onclick: () => void attempt(true) }, icon('eye'), 'Watch')];
     const body = h(
       'div',
       { class: 'code-prompt' },
-      h('h2', null, `🔒 ${tableName(r)}`),
+      h('h2', null, icon('lock'), tableName(r)),
       h(
         'p',
-        { class: 'muted', style: 'text-align:center;margin:0 0 12px' },
+        { class: 'lead' },
         `This ${GAME_INFO[r.game].name} table is private. Type its code to get in${r.host ? ` — ${r.host.name} can give it to you` : ''}.`,
       ),
       input,
@@ -339,34 +362,38 @@ export function renderHome(actions: HomeActions, opts: { prefillCode?: string; s
     const info = GAME_INFO[r.game];
     const locked = r.privacy === 'private';
     const open = hasOpenSeat(r);
-    const button = locked
-      ? h('button', { class: 'btn small', title: 'Private table: type its code', onclick: () => void pick(r, !open) }, open ? '🔒 Join' : '🔒 Watch')
-      : open
-        ? h('button', { class: 'btn small', onclick: () => void pick(r, false) }, 'Join')
-        : h('button', { class: 'btn small ghost', title: 'Watch as a spectator', onclick: () => void pick(r, true) }, '👀 Watch');
+    const button = h(
+      'button',
+      {
+        class: `btn small ${open ? 'blue' : 'ghost'}`,
+        title: locked ? 'Private table: type its code' : open ? undefined : 'Watch as a spectator',
+        onclick: () => void pick(r, !open),
+      },
+      open ? 'Join' : 'Watch',
+    );
     const host = r.host;
     return h(
       'div',
       { class: `table-row ${locked ? 'private' : ''} ${open ? 'open' : ''}`, dataset: { id: r.id } },
-      avatarDot(host ? { name: host.name, color: host.color, character: host.character } : null, 40, host ? actions.portrait(host.character, host.skin, host.color) : null),
+      avatarDot(host ? { name: host.name, color: host.color, character: host.character } : null, 44, host ? actions.portrait(host.character, host.skin, host.color) : null),
       h(
         'div',
-        { class: 'grow', style: 'flex:1;min-width:0' },
-        h('div', { class: 'name' }, locked ? h('span', { class: 'lock', title: 'Private' }, '🔒') : null, tableName(r)),
+        { class: 'grow' },
+        h('div', { class: 'name' }, locked ? h('span', { class: 'lock', title: 'Private' }, icon('lock')) : null, h('span', null, tableName(r))),
         h('div', { class: 'meta' }, `${info.name} · ${r.mode === '1v1' ? '1 vs 1' : '2 vs 2'} · to ${r.targetScore}`),
         h(
           'div',
           { class: 'meta badges' },
           statusBadge(r),
-          r.bots ? h('span', { class: 'badge bot' }, `🤖 ${r.bots}`) : null,
-          r.spectators ? h('span', { class: 'badge' }, `👀 ${r.spectators}`) : null,
+          r.bots ? h('span', { class: 'badge bot', title: 'Bots' }, icon('bot'), r.bots) : null,
+          r.spectators ? h('span', { class: 'badge', title: 'Spectators' }, icon('eye'), r.spectators) : null,
         ),
       ),
       button,
     );
   };
 
-  const listEl = h('div', { class: 'table-list' }, h('div', { class: 'table-empty' }, h('div', { class: 'spinner small' }), 'Looking for tables…'));
+  const listEl = h('div', { class: 'table-list' }, h('div', { class: 'table-empty' }, spinner(true), 'Looking for tables…'));
   const countEl = h('span', { class: 'table-count' });
   const setRooms = (list: RoomListing[] | null) => {
     if (list === null) return;
@@ -375,28 +402,27 @@ export function renderHome(actions: HomeActions, opts: { prefillCode?: string; s
     listEl.replaceChildren(
       ...(list.length
         ? list.map(tableRow)
-        : [h('div', { class: 'table-empty' }, h('div', { class: 'big-emoji' }, '🪑'), 'No tables yet.', h('br'), 'Create one: it shows up here for everyone.')]),
+        : [h('div', { class: 'table-empty' }, h('div', { class: 'art' }, icon('chair')), h('b', null, 'No tables yet'), 'Create one: it shows up here for everyone.')]),
     );
     listEl.scrollTop = scroll;
   };
   const tablesCard = h(
     'div',
     { class: 'panel tables-card' },
-    h('div', { class: 'tables-head' }, h('div', { class: 'label', style: 'margin:0' }, '☕ Tables at the café'), countEl),
+    h('div', { class: 'tables-head' }, h('div', { class: 'title' }, icon('cup'), 'Tables at the café'), countEl),
     listEl,
   );
 
-  const invited = !!opts.prefillCode;
   const card = h(
     'div',
-    { class: 'panel home-card' },
-    h('div', null, h('label', { class: 'label' }, 'Your name'), nameInput),
-    h('div', null, h('label', { class: 'label' }, 'Your colour'), swatches),
+    { class: 'panel framed home-card' },
+    h('div', { class: 'whoami' }, face, h('div', { class: 'grow' }, nameInput, swatches)),
     invited
       ? h(
-          'div',
-          { class: 'row wrap' },
-          h('button', { class: 'btn big blue grow', onclick: () => void doJoin(!!opts.spectate) }, opts.spectate ? `👀 Watch table ${opts.prefillCode}` : `Join table ${opts.prefillCode}`),
+          'button',
+          { class: 'btn big', onclick: () => void doJoin(!!opts.spectate) },
+          icon(opts.spectate ? 'eye' : 'cards'),
+          opts.spectate ? `Watch table ${opts.prefillCode}` : `Join table ${opts.prefillCode}`,
         )
       : null,
     invited ? h('div', { class: 'divider' }, 'or start your own') : null,
@@ -416,8 +442,8 @@ export function renderHome(actions: HomeActions, opts: { prefillCode?: string; s
       h(
         'div',
         { class: 'logo' },
-        h('div', { class: 'logo-word' }, h('span', { class: 'k' }, 'K'), 'arta', h('span', { class: 'dot' }, '.')),
-        h('div', null, h('span', { class: 'logo-sub' }, 'Tunisian card games', h('span', { class: 'ar' }, 'كارطة'))),
+        h('img', { class: 'logo-mark', src: '/favicon.svg', alt: '' }),
+        h('div', null, h('h1', { class: 'logo-word' }, 'Karta'), h('div', { class: 'logo-sub' }, 'Tunisian card games', h('span', { class: 'ar' }, 'كارطة'))),
       ),
       h('div', { class: 'home-grid' }, card, tablesCard),
       h(

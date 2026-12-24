@@ -169,7 +169,7 @@ export class Confetti {
     const stars = Math.round(count / 4);
     this.kinds = [
       new THREE.InstancedMesh(slip, new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 0.42 }), count - stars),
-      new THREE.InstancedMesh(star, new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, color: '#f3bd4c', roughness: 0.24, metalness: 0.75 }), stars),
+      new THREE.InstancedMesh(star, new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, color: '#ffce5a', roughness: 0.3, metalness: 0.35, emissive: '#8a5608' }), stars),
     ];
     const color = new THREE.Color();
     for (let i = 0; i < count - stars; i++) this.kinds[0]!.setColorAt(i, color.set(PAPER[i % PAPER.length]!));
