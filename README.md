@@ -1,6 +1,6 @@
 # Karta · كارطة
 
-**Tunisian card games online, with friends.** Karta has **Chkobba** (شكبّة), Tunisia's favourite café game, and **Belote** (بلوت), the trick-taking game of the cafés, played on a cartoon 3D terrace in Sidi Bou Said. Rami is planned next.
+**Tunisian card games online, with friends.** Karta has **Chkobba** (شكبّة), Tunisia's favourite café game, and **Belote** (بلوت), the trick-taking game of the cafés, played on a 3D café terrace above the sea in Sidi Bou Said. Rami is planned next.
 
 - **Two games, one table.** Pick Chkobba or Belote on the home screen; the host can switch games in the lobby.
 - **1 vs 1 or 2 vs 2** for Chkobba; Belote is played 2 vs 2. Partners sit opposite each other.
@@ -8,9 +8,10 @@
 - **Spectators.** Anyone can watch with the link (`?watch=1`), or by joining a full table. Spectators can rotate the view and take over a bot's seat or an away player's seat.
 - **Voice chat.** Peer-to-peer WebRTC voice for players and spectators, with mute, deafen, per-person volume, push-to-talk (hold **V**), and avatar mouths that move when people talk.
 - **Bots** in three levels (easy, normal, hard) to fill empty seats, in both games. A bot also plays for anyone who drops out, until they reconnect.
-- **Your café persona.** Pick who you are at the table: eight regulars (El Hajj in his red chechia, the bald café boss in shades, a grandma in her polka-dot headscarf, a curly-haired student…) with a skin tone and a shirt colour, or one of **the crew**, eleven friends drawn after their own avatars: Rafaa, NiNi Nina, Tha3loub, ta7foun, Sn0opr, Bou3ish, 7saan, habboub, Gratos, Birrrraa3 and Snoussi, each with their own hair, beard, glasses, hat and clothes at the table and their picture in the menus. Picking one of the crew also gives you their name, unless you typed your own; bots stick to the regulars. Then order: an express, a tea with pine nuts, a Boga Cidre, or a chicha that stands beside your chair. Tap your drink on the table (or press **D**) to take a sip or a puff, with real drinking sounds; everyone at the table sees and hears it, and bots sip theirs now and then.
+- **Your café persona.** Pick who you are at the table: eight regulars (El Hajj in his red chechia, the bald café boss in shades, a grandma in her flowered headscarf, a curly-haired student…) with a skin tone and a shirt colour, or one of **the crew**, eleven friends drawn after their own avatars: Rafaa, NiNi Nina, Tha3loub, ta7foun, Sn0opr, Bou3ish, 7saan, habboub, Gratos, Birrrraa3 and Snoussi, each with their own hair, beard, glasses, hat and clothes at the table and their picture in the menus. Picking one of the crew also gives you their name, unless you typed your own; bots stick to the regulars. Then order: an express, a tea with pine nuts, a Boga Cidre, or a chicha that stands beside your chair. Tap your drink on the table (or press **D**) to take a sip or a puff, with real drinking sounds; everyone at the table sees and hears it, and bots sip theirs now and then.
 - **Quality of life:** an optional turn timer, reconnecting to your seat after a refresh, text chat, quick Tunisian reactions ("Ya3tik sa77a!", "Mabrouk!"), a rules screen, and procedural sound effects (darbuka on a chkobba!).
-- **All art is drawn in code.** Card faces (figures wearing a chechia, a golden 7♦, and the 8, 9 and 10 of the Belote deck), the trump token, the terrace, the avatars (the crew's included) and the drinks need no external assets. The exceptions are the crew's portraits in `src/client/assets/crew/` (cropped from their avatars, for the menus) and the four drinking recordings in `src/client/assets/sounds/` (each holds several sips; the game finds them by loudness and plays one per tap). Sound effects are synthesized.
+- **Graphics that fit the device.** Soft shadows, sky light, glow, contact shading and a gentle blur on the distance, as far as the device can afford them. The game picks a level from what the device says about itself and steps down when frames come late; `?gfx=high`, `medium` or `low` in the address fixes one.
+- **All art is drawn in code.** Card faces (figures wearing a chechia, a golden 7♦, and the 8, 9 and 10 of the Belote deck), the trump token, the terrace with the village and the gulf below it, the avatars (the crew's included), the drinks and the interface's icons need no external assets. The exceptions are the crew's portraits in `src/client/assets/crew/` (cropped from their avatars, for the menus) and the four drinking recordings in `src/client/assets/sounds/` (each holds several sips; the game finds them by loudness and plays one per tap). Sound effects are synthesized.
 
 ## Chkobba rules implemented
 
@@ -96,14 +97,20 @@ src/shared/   rules engines (chkobba.ts, belote.ts), decks (cards.ts), bots (bot
 src/server/   Express + Socket.IO: rooms, the live list of tables, seats, spectators, game flow, timers, bots,
               voice signaling; each game plugs into the room through tables.ts
 src/client/
-  game3d/     Three.js scene: terrace, table, card meshes and art, avatars and characters (the crew's beards,
-              hair, glasses and outfits in features.ts and outfits.ts), drinks and smoke, animation system,
-              board controller (Chkobba captures, Belote auction and tricks), trump token, portrait renderer
+  game3d/     Three.js scene:
+              - stage.ts (renderer, frame loop), look.ts (colours, sun, sky light), post.ts (effects), quality.ts
+              - environment.ts, facade.ts, planting.ts, village.ts, sky.ts: the terrace and all around it
+              - table.ts, furniture.ts, kilim.ts, drinks.ts, fx.ts (glow, confetti, smoke)
+              - cardMesh.ts, cardArt.ts, cardFigures.ts: the cards; trumpToken.ts
+              - avatar.ts, with looks.ts (who looks how), head.ts, hair.ts, headwear.ts, body.ts, outfits.ts
+              - board.ts plays the game out on the table (Chkobba captures, Belote auction and tricks) and moves the
+                camera (viewFit.ts); layout.ts, tween.ts; portrait.ts draws the pictures for the menus
   ui/         DOM overlay: home (with the list of tables), lobby, café menu, HUD, name tags, bidding, results, chat,
-              reactions, voice panel
+              reactions, voice panel; icons.ts draws the icons
+  styles.css  the interface's design: colours, type, buttons, panels, and how it adapts to phones
   voice.ts    WebRTC mesh voice chat
   sfx.ts      WebAudio procedural sound effects (drinkAudio.ts plays the drinking recordings)
-test/         vitest: engine, bots, end-to-end server tests with socket.io-client
+test/         vitest: engines, bots, layouts, animations, graphics quality, end-to-end server tests with socket.io-client
 ```
 
 The server is authoritative. It deals with a cryptographically secure shuffle, checks every move, and sends each player only their own hand. Clients play back server events (deal, play, capture, chkobba, end of hand) as animations, then snap to the authoritative snapshot, so a refresh or reconnect always restores the table exactly.

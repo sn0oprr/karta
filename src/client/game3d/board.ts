@@ -38,6 +38,7 @@ import { Confetti, Shockwave, Smoke, TurnLight } from './fx';
 import {
   BELOTE_CARD_EXTENT,
   HAND_DEPTH,
+  HELD_SCALE,
   TABLE_CARD_SCALE,
   TABLE_SLOTS,
   avatarPosition,
@@ -46,6 +47,7 @@ import {
   deckYaw,
   drinkPosition,
   heldCardTransform,
+  heldHalfWidth,
   hoseCorner,
   myHandRect,
   myHandTransform,
@@ -59,7 +61,7 @@ import {
 import type { Stage } from './stage';
 import { FRAME_HALF, FRAME_TOP, TABLE_EXTENT, tableEdgePoints } from './table';
 import { TrumpToken } from './trumpToken';
-import { animator, ease, flatQuat, moveObject, standQuat, wait } from './tween';
+import { type MoveOptions, animator, ease, flatQuat, moveObject, standQuat, wait } from './tween';
 import { type Ball, type Pt2, type Pt3, type Rect, fitSeatView, seatViewRanges } from './viewFit';
 
 export interface BoardCallbacks {
@@ -105,7 +107,6 @@ type CameraMode = 'menu' | 'seat';
 const GLOW = { playable: '#ffc65a', chosen: '#ffb02e', either: '#5fd0ff' } as const;
 
 const AVATAR_SCALE = 0.88;
-const HELD_SCALE = 0.62;
 const tmpV = new THREE.Vector3();
 const tmpV2 = new THREE.Vector3();
 const tmpQ = new THREE.Quaternion();
@@ -194,6 +195,8 @@ export class Board {
   private smoke: Smoke;
   private drinkHovered = false;
   private handGroup = new THREE.Group();
+  /** How many cards the local hand is being dealt up to (0 when no deal is on). */
+  private dealing = 0;
   private myHand: CardObject[] = [];
   private held: CardObject[][] = [];
   private tableCards = new Map<string, CardObject>();
@@ -209,6 +212,8 @@ export class Board {
   private confetti: Confetti;
   private shockwave: Shockwave;
   private pool: CardObject[] = [];
+  /** The cards that are out of the pool. */
+  private inPlay = new Set<CardObject>();
 
   // ── processing ──
   private queue: RoomMessage[] = [];
@@ -276,7 +281,12 @@ export class Board {
   /** Home screen: the camera drifts before a table where three friends are mid-game, with a chair free. */
   showMenu() {
     this.room = null;
+    // Whatever the table was in the middle of stops here.
     this.queue = [];
+    animator.clear();
+    this.processing = false;
+    this.animating = false;
+    this.dealing = 0;
     this.clearAll();
     this.syncAvatars(null);
     this.syncDrinks(null);
@@ -686,6 +696,7 @@ export class Board {
 
   private take(id: string | null): CardObject {
     const c = this.pool.pop() ?? new CardObject();
+    this.inPlay.add(c);
     c.setFace(id);
     c.setGlow(0);
     c.setDim(false);
@@ -698,6 +709,7 @@ export class Board {
   }
 
   private release(c: CardObject) {
+    if (!this.inPlay.delete(c)) return;
     animator.cancel(c.root);
     c.root.removeFromParent();
     c.setGlow(0);
@@ -719,6 +731,8 @@ export class Board {
     for (const list of this.markers) for (const c of list) this.release(c);
     this.markers = [];
     this.clearBeloteTable();
+    // (Cards caught on their way from one place to another.)
+    for (const c of this.inPlay) this.release(c);
     this.deck.setCount(0);
     this.turnLight.set(null);
   }
@@ -884,8 +898,10 @@ export class Board {
   }
 
   private layoutHand(animate: boolean, duration = 300) {
-    const count = this.myHand.length;
+    const count = Math.max(this.dealing, this.myHand.length);
     this.myHand.forEach((c, i) => {
+      // (A card on its way from the deck finds its place by itself.)
+      if (c.root.parent !== this.handGroup) return;
       const t = this.handTransform(i, count);
       const lift = this.handLift.get(c) ?? 0;
       const pos = t.pos.clone();
@@ -905,6 +921,7 @@ export class Board {
 
   private layoutHeld(seat: number, animate: boolean) {
     const list = this.held[seat] ?? [];
+    this.avatars[seat]?.setHolding(list.length ? heldHalfWidth(list.length) : null);
     const tmp = { pos: new THREE.Vector3(), rot: new THREE.Euler() };
     list.forEach((c, i) => {
       heldCardTransform(i, list.length, tmp);
@@ -1059,6 +1076,7 @@ export class Board {
     const flights: Promise<void>[] = [];
     let delay = 0;
     const step = 110;
+    this.dealing = 3;
 
     for (const seat of ev.order) {
       const isMe = seat === this.mySeat;
@@ -1074,50 +1092,8 @@ export class Board {
         remaining -= 1;
         this.deck.setCount(remaining);
         this.cb.sfx('deal');
-        if (isMe) {
-          c.setFace(id);
-          c.role = 'hand';
-          c.setShadows(false);
-          this.myHand.push(c);
-          const idx = this.myHand.length - 1;
-          const t = this.handTransform(idx, Math.max(3, this.myHand.length));
-          // Fly to the hand's world position, then re-parent into camera space.
-          const world = t.pos.clone();
-          this.handGroup.updateMatrixWorld(true);
-          this.handGroup.localToWorld(world);
-          const qWorld = new THREE.Quaternion().setFromEuler(t.rot);
-          this.stage.camera.getWorldQuaternion(tmpQ);
-          qWorld.premultiply(tmpQ);
-          await moveObject(c.root, {
-            position: world,
-            quaternion: qWorld,
-            via: standQuat(0, 0.6),
-            scale: t.scale,
-            duration: 430,
-            arc: 1.6,
-            ease: ease.outCubic,
-          });
-          this.handGroup.attach(c.root);
-        } else {
-          const av = this.avatars[seat];
-          if (!av) {
-            this.release(c);
-            return;
-          }
-          if (!this.held[seat]) this.held[seat] = [];
-          const list = this.held[seat]!;
-          list.push(c);
-          c.role = 'held';
-          const tmp = { pos: new THREE.Vector3(), rot: new THREE.Euler() };
-          heldCardTransform(list.length - 1, Math.max(3, list.length), tmp);
-          av.handAnchor.updateMatrixWorld(true);
-          const world = av.handAnchor.localToWorld(tmp.pos.clone());
-          const q = new THREE.Quaternion().setFromEuler(tmp.rot);
-          av.handAnchor.getWorldQuaternion(tmpQ);
-          q.premultiply(tmpQ);
-          await moveObject(c.root, { position: world, quaternion: q, scale: HELD_SCALE, duration: 420, arc: 1.4, ease: ease.outCubic });
-          av.handAnchor.attach(c.root);
-        }
+        if (isMe) await this.flyToMyHand(c, id, 430, 1.6);
+        else await this.flyToSeat(c, seat, 3, 420, 1.4);
       })();
       flights.push(flight);
     }
@@ -1155,10 +1131,58 @@ export class Board {
       );
     }
     await Promise.all(flights);
+    this.dealing = 0;
     this.deck.setCount(ev.deckCountAfter);
     this.layoutHand(true, 200);
     for (let s = 0; s < n; s++) this.layoutHeld(s, true);
     await wait(120);
+  }
+
+  /**
+   * Flies a card from the deck to the next place in the local hand, face up. (That place is in front of the
+   * camera, which may still be on its way to the table.)
+   */
+  private async flyToMyHand(c: CardObject, id: string | null, duration: number, arc: number) {
+    c.setFace(id);
+    c.role = 'hand';
+    c.setShadows(false);
+    const i = this.myHand.push(c) - 1;
+    const to: MoveOptions = {
+      position: new THREE.Vector3(),
+      quaternion: new THREE.Quaternion(),
+      via: standQuat(0, 0.6),
+      duration,
+      arc,
+      ease: ease.outCubic,
+      track: (o) => {
+        const t = this.handTransform(i, Math.max(this.dealing, i + 1));
+        this.handGroup.updateWorldMatrix(true, false);
+        this.handGroup.localToWorld(o.position.copy(t.pos));
+        this.stage.camera.getWorldQuaternion(o.quaternion!).multiply(tmpQ.setFromEuler(t.rot));
+        o.scale = t.scale * this.handGroup.scale.x;
+      },
+    };
+    to.track!(to);
+    await moveObject(c.root, to);
+    // (Unless it was taken back meanwhile.)
+    if (this.myHand.includes(c)) this.handGroup.attach(c.root);
+  }
+
+  /** Flies a card from the deck to the next place in an opponent's hand, laid out for `size` cards. */
+  private async flyToSeat(c: CardObject, seat: number, size: number, duration: number, arc: number) {
+    const av = this.avatars[seat];
+    if (!av) {
+      this.release(c);
+      return;
+    }
+    const list = (this.held[seat] ??= []);
+    list.push(c);
+    c.role = 'held';
+    const t = heldCardTransform(list.length - 1, Math.max(size, list.length), { pos: new THREE.Vector3(), rot: new THREE.Euler() });
+    av.handAnchor.updateWorldMatrix(true, false);
+    const quaternion = av.handAnchor.getWorldQuaternion(new THREE.Quaternion()).multiply(tmpQ.setFromEuler(t.rot));
+    await moveObject(c.root, { position: av.handAnchor.localToWorld(t.pos), quaternion, scale: HELD_SCALE, duration, arc, ease: ease.outCubic });
+    if (list.includes(c)) av.handAnchor.attach(c.root);
   }
 
   private freeSlotExcluding(extra: number[]): number {
@@ -1398,6 +1422,7 @@ export class Board {
       return;
     }
     this.trumpToken.setSuit(trump);
+    this.trumpToken.root.scale.setScalar(1);
     this.trumpToken.root.position.copy(trumpTokenPosition(this.viewOf(taker), this.n));
     // The suit reads upright from the camera.
     this.trumpToken.root.rotation.y = -Math.PI / 2;
@@ -1422,6 +1447,7 @@ export class Board {
   private async dealCards(deckPos: THREE.Vector3, order: number[], mine: string[], handSize: number) {
     let remaining = this.deck.count;
     const queue = [...mine];
+    this.dealing = handSize;
     const flights = order.map((seat, i) => {
       const isMe = seat === this.mySeat;
       const id = isMe ? (queue.shift() ?? null) : null;
@@ -1434,43 +1460,12 @@ export class Board {
         c.root.quaternion.copy(flatQuat(this.deck.root.rotation.y, false));
         this.group.add(c.root);
         this.cb.sfx('deal');
-        if (isMe) {
-          c.setFace(id);
-          c.role = 'hand';
-          c.setShadows(false);
-          this.myHand.push(c);
-          const t = this.handTransform(this.myHand.length - 1, Math.max(handSize, this.myHand.length));
-          // Fly to the hand's world position, then re-parent into camera space.
-          const world = t.pos.clone();
-          this.handGroup.updateMatrixWorld(true);
-          this.handGroup.localToWorld(world);
-          const qWorld = new THREE.Quaternion().setFromEuler(t.rot);
-          this.stage.camera.getWorldQuaternion(tmpQ);
-          qWorld.premultiply(tmpQ);
-          await moveObject(c.root, { position: world, quaternion: qWorld, via: standQuat(0, 0.6), scale: t.scale, duration: 400, arc: 1.5, ease: ease.outCubic });
-          this.handGroup.attach(c.root);
-          return;
-        }
-        const av = this.avatars[seat];
-        if (!av) {
-          this.release(c);
-          return;
-        }
-        const list = this.held[seat] ?? (this.held[seat] = []);
-        list.push(c);
-        c.role = 'held';
-        const tmp = { pos: new THREE.Vector3(), rot: new THREE.Euler() };
-        heldCardTransform(list.length - 1, Math.max(handSize, list.length), tmp);
-        av.handAnchor.updateMatrixWorld(true);
-        const world = av.handAnchor.localToWorld(tmp.pos.clone());
-        const q = new THREE.Quaternion().setFromEuler(tmp.rot);
-        av.handAnchor.getWorldQuaternion(tmpQ);
-        q.premultiply(tmpQ);
-        await moveObject(c.root, { position: world, quaternion: q, scale: HELD_SCALE, duration: 400, arc: 1.3, ease: ease.outCubic });
-        av.handAnchor.attach(c.root);
+        if (isMe) await this.flyToMyHand(c, id, 400, 1.5);
+        else await this.flyToSeat(c, seat, handSize, 400, 1.3);
       })();
     });
     await Promise.all(flights);
+    this.dealing = 0;
     this.layoutHand(true, 200);
     for (let s = 0; s < this.n; s++) this.layoutHeld(s, true);
   }
@@ -1825,12 +1820,13 @@ export class Board {
   private pick(): CardObject | null {
     this.raycaster.setFromCamera(this.pointer, this.stage.camera);
     const meshes = [...this.myHand.map((c) => c.mesh), ...[...this.tableCards.values()].map((c) => c.mesh)];
-    const hits = this.raycaster.intersectObjects(meshes, false);
-    for (const h of hits) {
-      const card = h.object.userData.card as CardObject | undefined;
-      if (card) return card;
-    }
-    return null;
+    const hits = this.raycaster.intersectObjects(meshes, false).map((h) => h.object.userData.card as CardObject);
+    const first = hits[0];
+    if (!first || first.role !== 'hand' || first === this.selected) return first ?? null;
+    // A card raised under the mouse lies over its neighbours. The fan is read as if they all lay flat, or
+    // some could not be reached.
+    for (let i = this.myHand.length - 1; i >= 0; i--) if (hits.includes(this.myHand[i]!)) return this.myHand[i]!;
+    return first;
   }
 
   private updateHover() {
@@ -1935,7 +1931,7 @@ export class Board {
         this.handLift.set(c, -0.35);
         this.layoutHand(true, 120);
         setTimeout(() => {
-          if (c !== this.selected) this.handLift.set(c, this.hovered === c ? 0.6 : 0);
+          if (c !== this.selected) this.handLift.set(c, 0);
           this.layoutHand(true, 180);
         }, 220);
         return;

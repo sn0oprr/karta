@@ -51,6 +51,13 @@ function scalp(hair: string, skin: string, line: Hairline, strength: number): Sk
   return (d, tint) => tint.lerp(target, strength * smoothstep(-0.03, 0.07, inHair(line, d)));
 }
 
+/** Half the distance between the shoulders. */
+const SHOULDER = 1.08;
+/** Where the cards are held, in front of the chest. */
+const CARDS = new THREE.Vector3(0, 0.25, -1.75);
+/** From a shoulder to its hand, seen from above, and how far inwards that points. */
+const REACH = Math.hypot(HAND[0], HAND[2]);
+const INWARDS = Math.atan2(-HAND[0], -HAND[2]);
 /** What the left hand's fingers close around, from the shoulder. */
 const GRASP = new THREE.Vector3(-HAND[0], HAND[1], HAND[2] - 0.22);
 const GRASP_DIR = GRASP.clone().normalize();
@@ -102,6 +109,10 @@ export class Avatar {
   private sip = 0;
   private sipTarget = 0;
   private grip: THREE.Object3D | null = null;
+  /** How far the arms are turned in, towards a few cards. */
+  private squeeze = 0;
+  private squeezeTarget = 0;
+  private readonly shoulder: number;
   private puff = 0;
   private puffTarget = 0;
 
@@ -154,9 +165,10 @@ export class Avatar {
     }
 
     // ── Arms, held out to the cards ──
+    this.shoulder = SHOULDER * L.build;
     const makeArm = (side: 1 | -1) => {
       const arm = new THREE.Group();
-      arm.position.set(side * 1.08 * L.build, 0.55, -0.1);
+      arm.position.set(side * this.shoulder, 0.55, -0.1);
       const curve = armCurve(side);
       const [cut, bare, cuffs] = [new Batch(), new Batch(), new Batch()];
       const s = outfit.sleeves;
@@ -180,7 +192,7 @@ export class Avatar {
     this.leftHand = new THREE.Object3D();
     this.leftHand.position.set(-HAND[0], HAND[1], HAND[2]);
     this.armL.add(this.leftHand);
-    this.handAnchor.position.set(0, 0.25, -1.75);
+    this.handAnchor.position.copy(CARDS);
     this.body.add(this.handAnchor);
 
     // ── Head ──
@@ -331,6 +343,12 @@ export class Avatar {
     this.talkTarget = Math.min(1, level);
   }
 
+  /** The hands close in on a hand of cards this wide (half of it; null when it is empty). */
+  setHolding(halfWidth: number | null) {
+    const inwards = halfWidth === null ? 0 : (this.shoulder - halfWidth + 0.07) / REACH;
+    this.squeezeTarget = Math.max(0, Math.asin(Math.min(1, inwards)) - INWARDS);
+  }
+
   /** The left hand takes hold of `grip` (on the cup, or the chicha's mouthpiece) and the eyes close with delight. */
   setSipping(on: boolean, grip?: THREE.Object3D) {
     this.sipTarget = on ? 1 : 0;
@@ -464,8 +482,12 @@ export class Avatar {
 
     // Arms: cheering throws them up and apart (one hand stays with the cards, if there are any).
     const free = this.handAnchor.children.length ? 0 : up;
-    this.armL.rotation.set(up * 1.9, up * 0.62, 0);
-    this.armR.rotation.set(free * 1.9, -free * 0.62, 0);
+    this.squeeze += (this.squeezeTarget - this.squeeze) * Math.min(1, dt * 9);
+    const turn = this.squeeze;
+    this.armL.rotation.set(up * 1.9, up * 0.62 - turn, 0);
+    this.armR.rotation.set(free * 1.9, turn - free * 0.62, 0);
+    // (Turned in, the hands are nearer the chest, and the cards with them.)
+    this.handAnchor.position.z = CARDS.z + REACH * (Math.cos(INWARDS) - Math.cos(INWARDS + turn));
     this.armL.scale.setScalar(1);
     if (sip > 0.002 && this.grip) {
       // Drinking takes the left hand to the cup, wherever that is on its way (a little stretch goes unseen).

@@ -294,7 +294,90 @@ function vaseTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-/** A lump of charcoal, ash on its edges (kept apart from its colour, which glows). */
+let coalMaps: { map: THREE.Texture; emissiveMap: THREE.Texture } | null = null;
+
+/** Charcoal: black under a crust of ash, with cracks that the fire shows through. */
+function coalTextures() {
+  if (coalMaps) return coalMaps;
+  const size = 96;
+  const rnd = sequence(5);
+  const [crust, ash] = makeCanvas(size, size);
+  ash.fillStyle = '#2b2523';
+  ash.fillRect(0, 0, size, size);
+  for (let i = 0; i < 90; i++) {
+    // Thicker towards the edges of the lump.
+    const edge = Math.sqrt(rnd());
+    const a = rnd() * Math.PI * 2;
+    ash.fillStyle = `rgba(${188 + rnd() * 40}, ${180 + rnd() * 38}, ${172 + rnd() * 36}, ${0.1 + edge * 0.3})`;
+    ash.beginPath();
+    ash.arc(size / 2 + Math.cos(a) * edge * size * 0.66, size / 2 + Math.sin(a) * edge * size * 0.66, 3 + rnd() * 9, 0, Math.PI * 2);
+    ash.fill();
+  }
+  const [glow, fire] = makeCanvas(size, size);
+  fire.fillStyle = '#000';
+  fire.fillRect(0, 0, size, size);
+  const heart = fire.createRadialGradient(size / 2, size * 0.58, 4, size / 2, size * 0.58, size * 0.56);
+  heart.addColorStop(0, 'rgba(255, 190, 150, 0.85)');
+  heart.addColorStop(0.5, 'rgba(255, 150, 110, 0.45)');
+  heart.addColorStop(1, 'rgba(255, 120, 80, 0)');
+  fire.fillStyle = heart;
+  fire.fillRect(0, 0, size, size);
+  fire.lineJoin = 'round';
+  for (const [width, colour] of [
+    [13, 'rgba(255, 120, 70, 0.22)'],
+    [7, 'rgba(255, 140, 90, 0.4)'],
+    [2.2, 'rgba(255, 230, 210, 0.9)'],
+  ] as const) {
+    const wander = sequence(17);
+    fire.lineWidth = width;
+    fire.strokeStyle = colour;
+    for (let i = 0; i < 5; i++) {
+      let x = wander() * size;
+      let y = i % 2 ? 0 : size;
+      const down = i % 2 ? 1 : -1;
+      fire.beginPath();
+      fire.moveTo(x, y);
+      for (let k = 0; k < 6; k++) {
+        x += (wander() - 0.5) * 34;
+        y += down * (8 + wander() * 12);
+        fire.lineTo(x, y);
+      }
+      fire.stroke();
+    }
+  }
+  coalMaps = { map: canvasTexture(crust), emissiveMap: canvasTexture(glow) };
+  return coalMaps;
+}
+
+/** Foil over a tobacco bowl: crumpled, and folded down over the rim. */
+function foilGeometry(): THREE.BufferGeometry {
+  const rnd = sequence(31);
+  const around = 44;
+  // [radius, height, how crumpled], from the middle over the rim and down the side.
+  const rings = [
+    [0, 5.738, 0], [0.09, 5.74, 0.011], [0.18, 5.738, 0.012], [0.27, 5.739, 0.012], [0.36, 5.738, 0.011], [0.43, 5.74, 0.006],
+    [0.472, 5.732, 0.004], [0.488, 5.705, 0.006], [0.48, 5.65, 0.01], [0.466, 5.58, 0.045],
+  ] as const;
+  const pos: number[] = [];
+  const idx: number[] = [];
+  rings.forEach(([r, y, rough], i) => {
+    for (let j = 0; j < around; j++) {
+      const a = (j / around) * Math.PI * 2;
+      const pleat = i > 5 ? (j % 2 ? 0.007 : -0.003) * (i - 5) * 0.6 : 0;
+      pos.push(Math.cos(a) * (r + pleat), y + (rnd() - 0.5) * 2 * rough, Math.sin(a) * (r + pleat));
+      const next = (j + 1) % around;
+      const [p, q] = [i * around, (i + 1) * around];
+      if (i < rings.length - 1) idx.push(p + j, p + next, q + j, p + next, q + next, q + j);
+    }
+  });
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** A lump of charcoal. */
 function coalGeometry(): THREE.BufferGeometry {
   const geo = new THREE.BoxGeometry(0.24, 0.15, 0.21, 2, 2, 2);
   const p = geo.attributes.position!;
@@ -336,7 +419,7 @@ export class DrinkProp {
   private hoseMat: THREE.Material | null = null;
   private hosePort = new THREE.Vector3();
   private hoseEnd = new THREE.Vector3(1e9, 0, 0);
-  private coals: THREE.MeshBasicMaterial[] = [];
+  private coals: THREE.MeshStandardMaterial[] = [];
   private bubbles: THREE.Mesh[] = [];
   private draw = 0;
   private drawTarget = 0;
@@ -527,10 +610,10 @@ export class DrinkProp {
       this.root.add(b);
     }
 
-    // Brass: the foot, the stem with its knobs and rings, the hose port and the tray.
-    const brass = new Batch();
-    brass.add(turned([[0.5, 0], [0.78, 0], [0.82, 0.04], [0.76, 0.1], [0.66, 0.12]], 36));
-    brass.add(
+    // Brass: the foot, the stem with its knobs and rings, the hose port and the tray. (And the bowl's foil.)
+    const metals = new Batch();
+    metals.add(turned([[0.5, 0], [0.78, 0], [0.82, 0.04], [0.76, 0.1], [0.66, 0.12]], 36), {}, BRASS);
+    metals.add(
       turned(
         [
           [0.0, 2.24], [0.38, 2.24], [0.42, 2.3], [0.4, 2.38], [0.27, 2.44], [0.24, 2.52], [0.31, 2.62], [0.34, 2.74], [0.29, 2.88], [0.18, 2.96],
@@ -540,14 +623,16 @@ export class DrinkProp {
         ],
         32,
       ),
+      {},
+      BRASS,
     );
-    brass.add(tapered([[0, 3.06, 0.12], [0, 3.06, 0.3], [0, 3.05, 0.5]], (t) => 0.1 - 0.025 * t, 6, 12));
+    metals.add(tapered([[0, 3.06, 0.12], [0, 3.06, 0.3], [0, 3.05, 0.5]], (t) => 0.1 - 0.025 * t, 6, 12), {}, BRASS);
+    metals.add(foilGeometry(), {}, '#dde2e8');
     this.hosePort.set(0, 3.05, 0.48);
-    this.root.add(brass.mesh(metal(BRASS, { roughness: 0.28 })));
+    this.root.add(metals.mesh(metal('#ffffff', { roughness: 0.28 })));
 
     const bowl = new Batch();
     bowl.add(turned([[0.12, 5.08], [0.26, 5.12], [0.24, 5.18], [0.36, 5.4], [0.45, 5.62], [0.47, 5.7], [0.44, 5.73], [0.4, 5.7]], 28), {}, '#b9582f');
-    bowl.add(new THREE.CylinderGeometry(0.44, 0.44, 0.03, 24), { at: [0, 5.72, 0] }, '#cfd6de');
     this.root.add(bowl.mesh(surface('#ffffff', { roughness: 0.7 })));
     this.bowlTop.set(0, 5.95, 0);
     for (const [x, z, yaw] of [
@@ -555,7 +640,8 @@ export class DrinkProp {
       [0.15, 0.1, 1.1],
       [0.0, -0.17, 2.0],
     ] as const) {
-      const mat = new THREE.MeshBasicMaterial({ color: '#4a1a0e' });
+      const mat = new THREE.MeshStandardMaterial({ ...coalTextures(), roughness: 1 });
+      mat.userData.shared = true; // (the textures are)
       this.coals.push(mat);
       const coal = new THREE.Mesh(coalGeometry(), mat);
       coal.position.set(x, 5.81, z);
@@ -657,7 +743,7 @@ export class DrinkProp {
     const glow = Math.min(1, 0.3 + Math.sin(time * 2.3 + this.bowlTop.x) * 0.08 + this.draw * 0.75);
     for (const [i, m] of this.coals.entries()) {
       // Red embers, turning orange-yellow on a draw, bright enough to bloom.
-      m.color.setRGB(0.5 + glow * 2.6, 0.03 + glow * glow * (0.85 + (i % 2) * 0.2), 0.01 + glow * glow * 0.1);
+      m.emissive.setRGB(1.1 + glow * 4.2, 0.12 + glow * glow * (1.9 + (i % 2) * 0.4), 0.02 + glow * glow * 0.25);
     }
     for (const b of this.bubbles) {
       b.visible = this.draw > 0.15;

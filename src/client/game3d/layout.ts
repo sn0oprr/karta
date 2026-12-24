@@ -165,6 +165,16 @@ export function heldCardTransform(i: number, count: number, out: { pos: THREE.Ve
   return out;
 }
 
+/** Cards are smaller in an opponent's hands than on the table. */
+export const HELD_SCALE = 0.62;
+
+const outermost = { pos: new THREE.Vector3(), rot: new THREE.Euler() };
+
+/** Half the width of `count` cards held by an opponent. */
+export function heldHalfWidth(count: number): number {
+  return heldCardTransform(count - 1, count, outermost).pos.x + (CARD_W / 2) * HELD_SCALE;
+}
+
 /** How far in front of the camera the local player's hand floats (it lives in camera space). */
 export const HAND_DEPTH = 9;
 

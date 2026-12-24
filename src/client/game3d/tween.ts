@@ -122,6 +122,12 @@ class Animator {
     }
   }
 
+  /** Drops everything that is running or due. Whatever awaits it goes no further. */
+  clear() {
+    for (const it of this.items) it.done = true;
+    this.items = [];
+  }
+
   wait(ms: number): Promise<void> {
     return this.run({ duration: ms, update: () => {} });
   }
@@ -150,6 +156,8 @@ export interface MoveOptions {
   ease?: Ease;
   /** Height of the arc (world units) added at the middle of the path. */
   arc?: number;
+  /** For a target that moves meanwhile: brings `position`, `quaternion` and `scale` here up to date before every step. */
+  track?: (o: MoveOptions) => void;
   onUpdate?: (t: number) => void;
 }
 
@@ -161,17 +169,28 @@ export function moveObject(obj: THREE.Object3D, o: MoveOptions): Promise<void> {
   const q1 = o.quaternion?.clone();
   const via = o.via?.clone();
   const s0 = obj.scale.x;
-  const s1 = o.scale ?? s0;
+  let s1 = o.scale ?? s0;
   const arc = o.arc ?? 0;
   // Quadratic bezier whose control point makes the path pass `arc` above the midpoint at t = .5.
-  const ctrl = p0.clone().lerp(p1, 0.5);
-  ctrl.y += arc * 2;
+  const ctrl = new THREE.Vector3();
+  const aim = () => {
+    ctrl.lerpVectors(p0, p1, 0.5);
+    ctrl.y += arc * 2;
+  };
+  aim();
   return animator.run({
     duration: o.duration,
     delay: o.delay,
     ease: o.ease ?? ease.inOutCubic,
     owner: obj,
     update: (t) => {
+      if (o.track) {
+        o.track(o);
+        p1.copy(o.position);
+        if (o.quaternion) q1?.copy(o.quaternion);
+        s1 = o.scale ?? s0;
+        aim();
+      }
       if (arc !== 0) {
         const a = (1 - t) * (1 - t);
         const b = 2 * (1 - t) * t;
