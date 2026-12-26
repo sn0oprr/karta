@@ -22,8 +22,15 @@ function roundedRectShape(w: number, h: number, r: number): THREE.Shape {
   return s;
 }
 
-/** Card geometry with three material groups: 0 = front (+Z), 1 = back (−Z), 2 = edge. */
-function buildCardGeometry(w: number, h: number, r: number, t: number): THREE.BufferGeometry {
+/** Where the back is plain card stock, in its margin: the cut edge of a card takes its colour from there. */
+const PLAIN_STOCK = [0.5, 0.02] as const;
+
+/**
+ * A card's shape, in as few pieces as it takes (each is a draw call, and there are up to forty cards about):
+ * 0 = front (+Z), 1 = back (−Z) and edge, which share a material. A `stack` shows backs on both sides, and has a printed
+ * edge of its own: 0 = front and back, 1 = edge.
+ */
+function buildCardGeometry(w: number, h: number, r: number, t: number, stack = false): THREE.BufferGeometry {
   const shape = roundedRectShape(w, h, r);
   const outline = shape.getPoints(5);
   // Drop the duplicated closing point if present.
@@ -43,33 +50,29 @@ function buildCardGeometry(w: number, h: number, r: number, t: number): THREE.Bu
   const normals: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];
-  const groups: { start: number; count: number; mat: number }[] = [];
 
   // Front.
   let base = 0;
-  let start = indices.length;
   for (const p of outline) {
     positions.push(p.x, p.y, t / 2);
     normals.push(0, 0, 1);
     uvs.push((p.x + w / 2) / w, (p.y + h / 2) / h);
   }
   for (const [a, b, c] of tris) indices.push(base + a!, base + b!, base + c!);
-  groups.push({ start, count: indices.length - start, mat: 0 });
+  const front = indices.length;
 
   // Back (mirrored so it reads correctly when the card is turned over).
   base = positions.length / 3;
-  start = indices.length;
   for (const p of outline) {
     positions.push(p.x, p.y, -t / 2);
     normals.push(0, 0, -1);
     uvs.push(1 - (p.x + w / 2) / w, (p.y + h / 2) / h);
   }
   for (const [a, b, c] of tris) indices.push(base + a!, base + c!, base + b!);
-  groups.push({ start, count: indices.length - start, mat: 1 });
+  const back = indices.length;
 
   // Edge strip.
   base = positions.length / 3;
-  start = indices.length;
   const n = outline.length;
   let perimeter = 0;
   const cum: number[] = [0];
@@ -90,7 +93,8 @@ function buildCardGeometry(w: number, h: number, r: number, t: number): THREE.Bu
     const u = cum[i]! / perimeter;
     positions.push(p.x, p.y, t / 2, p.x, p.y, -t / 2);
     normals.push(nx, ny, 0, nx, ny, 0);
-    uvs.push(u, 1, u, 0);
+    if (stack) uvs.push(u, 1, u, 0);
+    else uvs.push(...PLAIN_STOCK, ...PLAIN_STOCK);
   }
   for (let i = 0; i < n; i++) {
     const a = base + i * 2;
@@ -99,22 +103,23 @@ function buildCardGeometry(w: number, h: number, r: number, t: number): THREE.Bu
     const d = a + 3;
     indices.push(a, b, c, b, d, c);
   }
-  groups.push({ start, count: indices.length - start, mat: 2 });
+  const split = stack ? back : front;
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setIndex(indices);
-  for (const g of groups) geo.addGroup(g.start, g.count, g.mat);
+  geo.addGroup(0, split, 0);
+  geo.addGroup(split, indices.length - split, 1);
   geo.computeBoundingSphere();
   return geo;
 }
 
 let cardGeometry: THREE.BufferGeometry | null = null;
+let stackGeometry: THREE.BufferGeometry | null = null;
 export function getCardGeometry(): THREE.BufferGeometry {
-  if (!cardGeometry) cardGeometry = buildCardGeometry(CARD_W, CARD_H, CARD_CORNER * CARD_W, CARD_T);
-  return cardGeometry;
+  return (cardGeometry ??= buildCardGeometry(CARD_W, CARD_H, CARD_CORNER * CARD_W, CARD_T));
 }
 
 // ─────────────────────────────── materials ───────────────────────────────
@@ -130,7 +135,6 @@ export function setCardDetail(anisotropy: number, width: number) {
 
 const faceMaterials = new Map<string, THREE.MeshStandardMaterial>();
 let backMaterial: THREE.MeshStandardMaterial | null = null;
-let edgeMaterial: THREE.MeshStandardMaterial | null = null;
 const textureCanvases = new Map<string, HTMLCanvasElement>();
 
 function makeTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
@@ -179,11 +183,6 @@ function edgeTexture(): THREE.CanvasTexture {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   return tex;
-}
-
-export function getEdgeMaterial(): THREE.MeshStandardMaterial {
-  if (!edgeMaterial) edgeMaterial = new THREE.MeshStandardMaterial({ color: '#f1ebdf', roughness: 0.8 });
-  return edgeMaterial;
 }
 
 /** Creates every face texture ahead of time and uploads it to the GPU (avoids hitches mid-game). */
@@ -248,7 +247,7 @@ export class CardObject {
   role = '';
 
   constructor(cardId: string | null = null) {
-    this.mesh = new THREE.Mesh(getCardGeometry(), [getBackMaterial(), getBackMaterial(), getEdgeMaterial()]);
+    this.mesh = new THREE.Mesh(getCardGeometry(), getBackMaterial());
     this.mesh.castShadow = true;
     this.mesh.receiveShadow = true;
     this.mesh.userData.card = this;
@@ -260,6 +259,7 @@ export class CardObject {
       opacity: 0,
       depthWrite: false,
       side: THREE.DoubleSide,
+      forceSinglePass: true, // (it is flat: one side shows at a time)
       toneMapped: false,
     });
     glowGeometry ??= new THREE.PlaneGeometry(GLOW_W, GLOW_H);
@@ -274,8 +274,8 @@ export class CardObject {
 
   setFace(id: string | null) {
     this.cardId = id;
-    const mats = this.mesh.material as THREE.Material[];
-    mats[0] = id ? faceMaterial(id) : getBackMaterial();
+    // (Face down it is all one material, and drawn in one go.)
+    this.mesh.material = id ? [faceMaterial(id), getBackMaterial()] : getBackMaterial();
   }
 
   /** Shows a coloured halo behind the card (opacity 0 hides it). */
@@ -331,7 +331,8 @@ export class CardStack {
 
   constructor() {
     this.edgeMat = new THREE.MeshStandardMaterial({ map: edgeTexture(), roughness: 0.85 });
-    this.mesh = new THREE.Mesh(getCardGeometry(), [getBackMaterial(), getBackMaterial(), this.edgeMat]);
+    stackGeometry ??= buildCardGeometry(CARD_W, CARD_H, CARD_CORNER * CARD_W, CARD_T, true);
+    this.mesh = new THREE.Mesh(stackGeometry, [getBackMaterial(), this.edgeMat]);
     this.mesh.castShadow = true;
     this.mesh.receiveShadow = true;
     this.mesh.rotation.x = -Math.PI / 2;

@@ -298,7 +298,7 @@ export class Sky {
     return g;
   }
 
-  private fleet: THREE.Object3D[] = [];
+  readonly fleet: THREE.Object3D[] = [];
 
   /** Fishing boats and a few sails. */
   private boats(): THREE.Group {

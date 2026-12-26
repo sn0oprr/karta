@@ -367,7 +367,7 @@ export class Smoke {
     for (let i = 0; i < count; i++) {
       const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, opacity: 0, color: '#ffffff' });
       const sprite = new THREE.Sprite(mat);
-      sprite.visible = false;
+      sprite.visible = sprite.matrixAutoUpdate = false;
       sprite.raycast = () => {};
       parent.add(sprite);
       this.puffs.push({ sprite, mat, vel: new THREE.Vector3(), life: 1, maxLife: 1, size0: 1, size1: 1, alpha: 0, sway: 0 });
@@ -425,7 +425,7 @@ void main() {
     p.sway = Math.random() * Math.PI * 2;
     p.mat.color.set(o.color ?? '#ffffff');
     p.mat.rotation = Math.random() * Math.PI * 2;
-    p.sprite.visible = true;
+    p.sprite.visible = p.sprite.matrixAutoUpdate = true;
     p.sprite.scale.setScalar(p.size0);
   }
 
@@ -466,7 +466,7 @@ void main() {
       p.life += dt;
       const t = p.life / p.maxLife;
       if (t >= 1) {
-        p.sprite.visible = false;
+        p.sprite.visible = p.sprite.matrixAutoUpdate = false;
         continue;
       }
       p.vel.multiplyScalar(Math.pow(0.45, dt));

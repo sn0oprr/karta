@@ -435,7 +435,8 @@ export function lensMaterial(kind: GlassesKind, tint?: string): THREE.Material {
   if (kind === 'wayfarer' || kind === 'shades') {
     return glazed('#ffffff', { roughness: 0.2, clearcoat: 1, clearcoatRoughness: 0.02, envMapIntensity: 1.5, side: THREE.DoubleSide });
   }
-  return glass(tint ?? '#cfe0ee', { side: THREE.DoubleSide, body: tint ? 0.34 : 0.03, edge: tint ? 0.5 : 0.12, envMapIntensity: 0.8 });
+  // (A lens has no far side that would have to be drawn before it.)
+  return glass(tint ?? '#cfe0ee', { side: THREE.DoubleSide, forceSinglePass: true, body: tint ? 0.34 : 0.03, edge: tint ? 0.5 : 0.12, envMapIntensity: 0.8 });
 }
 
 /** A sprig of jasmine tucked behind the ear. */

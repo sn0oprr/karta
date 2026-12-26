@@ -9,7 +9,7 @@ import type { Avatar } from './avatar';
 import { Batch, bent, tapered, turned } from './batch';
 import { ensureCardFonts } from './cardArt';
 import type { Smoke } from './fx';
-import { BRASS, canvasTexture, contactShade, glass, glazed, makeCanvas, metal, sequence, surface } from './materials';
+import { BRASS, canvasTexture, contactShade, glass, glazed, makeCanvas, metal, sequence, surface, vessel } from './materials';
 import { animator, ease, wait } from './tween';
 
 /** Scale of the table drinks and of the chicha (which stands on the floor). */
@@ -499,12 +499,11 @@ export class DrinkProp {
     );
     const foam = new THREE.Mesh(new THREE.TorusGeometry(0.246, 0.02, 6, 32).rotateX(Math.PI / 2), surface('#e9bd7c', { roughness: 0.6 }));
     foam.position.y = 0.652;
-    const cup = new THREE.Mesh(turned([[0, 0.0], [0.21, 0], [0.235, 0.03], [0.24, 0.09], [0.292, 0.8], [0.29, 0.82], [0.282, 0.81]], 36), glass('#a9c0c6', { side: THREE.DoubleSide, body: 0.05, edge: 0.6 }));
-    cup.renderOrder = 2;
+    const cup = vessel(turned([[0, 0.0], [0.21, 0], [0.235, 0.03], [0.24, 0.09], [0.292, 0.8], [0.29, 0.82], [0.282, 0.81]], 36), '#a9c0c6', { body: 0.05, edge: 0.6 }, 2);
     const enamel = new THREE.Mesh(new THREE.CylinderGeometry(0.2945, 0.2425, 0.7, 40, 1, true), surface('#ffffff', { map: teaGlassTexture(), transparent: true, depthWrite: false, roughness: 0.35, metalness: 0.2 }));
     enamel.position.y = 0.46;
     enamel.renderOrder = 3;
-    this.lift.add(tea, foam, cup, enamel);
+    this.lift.add(tea, foam, ...cup, enamel);
     // Tay bel bondok: pine nuts floating on top.
     const nuts = new Batch();
     for (let i = 0; i < 9; i++) {
@@ -591,13 +590,12 @@ export class DrinkProp {
       [0.31, 2.22],
       [0.36, 2.34],
     ] as const;
-    const vase = new THREE.Mesh(turned(profile, 48), glass('#1fb39c', { side: THREE.DoubleSide, body: 0.34, edge: 0.95 }));
-    vase.renderOrder = 3;
+    const vase = vessel(turned(profile, 48), '#1fb39c', { body: 0.34, edge: 0.95 }, 3);
     const tracery = new THREE.Mesh(turned(profile.map(([r, y]) => [r * 1.004 + 0.003, y] as const), 48), surface('#ffffff', { map: vaseTexture(), transparent: true, depthWrite: false, roughness: 0.3, metalness: 0.55 }));
     tracery.renderOrder = 4;
     const water = new THREE.Mesh(turned([[0, 0.08], [0.56, 0.08], [0.9, 0.42], [0.985, 0.8], [0.97, 0.98], [0, 1.0]], 32), glass('#8fe3e6', { body: 0.3, edge: 0.55 }));
     water.renderOrder = 1;
-    this.root.add(vase, tracery, water);
+    this.root.add(...vase, tracery, water);
     const bubbleMat = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.85, depthWrite: false });
     for (let i = 0; i < 6; i++) {
       const b = new THREE.Mesh(new THREE.SphereGeometry(0.06 + (i % 3) * 0.025, 10, 7), bubbleMat);

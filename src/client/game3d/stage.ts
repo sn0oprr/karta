@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { addLightRig, castShadows, environmentMap, setShadowMapSize, setShadowTaps, setupRenderer } from './look';
 import { PostPipeline, canPostProcess } from './post';
 import { Governor, type Quality, type Tier, isTier, pickTier, pixelRatioFor, qualityFor, setDetail } from './quality';
-import { compileFor, keepPrograms } from './shaders';
+import { compileFor, drawByShader, keepPrograms } from './shaders';
 import { animator } from './tween';
 import type { Rect } from './viewFit';
 
@@ -73,6 +73,7 @@ export class Stage {
     setShadowTaps(this.quality.shadowTaps);
     setupRenderer(this.renderer, true);
     this.renderer.shadowMap.autoUpdate = false;
+    drawByShader(this.renderer);
     this.renderer.domElement.className = 'stage-canvas';
     container.appendChild(this.renderer.domElement);
     this.post = post ? new PostPipeline(this.renderer, this.quality) : null;

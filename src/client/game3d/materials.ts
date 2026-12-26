@@ -130,6 +130,18 @@ export function glass(color: THREE.ColorRepresentation, opts: THREE.MeshStandard
   return mat;
 }
 
+/**
+ * A glass vessel: its far side, then its near one, drawn over it. (Left with one double-sided surface, three.js does
+ * the same, but works its shaders out anew, twice in every frame.)
+ */
+export function vessel(geometry: THREE.BufferGeometry, color: THREE.ColorRepresentation, opts: Parameters<typeof glass>[1], renderOrder: number): THREE.Mesh[] {
+  return [THREE.BackSide, THREE.FrontSide].map((side) => {
+    const m = new THREE.Mesh(geometry, glass(color, { ...opts, side }));
+    m.renderOrder = renderOrder;
+    return m;
+  });
+}
+
 /** A mesh that casts and takes shadows. */
 export function solid(geometry: THREE.BufferGeometry, material: THREE.Material, opts: { cast?: boolean; receive?: boolean } = {}): THREE.Mesh {
   const mesh = new THREE.Mesh(geometry, material);

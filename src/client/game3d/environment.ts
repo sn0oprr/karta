@@ -260,6 +260,13 @@ export class Environment {
 
     terrace.add(this.lights());
     scene.add(this.group);
+
+    // Once put, all this stays where it is, but for the boats and the cat: no need to work it out in every frame.
+    const alive = new Set<THREE.Object3D>([this.cat, ...this.sky.fleet]);
+    this.group.traverse((o) => {
+      o.updateMatrix();
+      o.matrixAutoUpdate = alive.has(o);
+    });
   }
 
   private floor(): THREE.Mesh {
@@ -341,8 +348,9 @@ export class Environment {
         spots.push(m);
       }
     }
-    const paint = glazed(DOOR_BLUE, { roughness: 0.45, clearcoat: 0.5, clearcoatRoughness: 0.3, vertexColors: true });
-    const rails = new THREE.InstancedMesh(railingPanel(w, h), paint, spots.length);
+    // (A pot of paint each: instances take another shader, and one material would switch back and forth in every frame.)
+    const paint = () => glazed(DOOR_BLUE, { roughness: 0.45, clearcoat: 0.5, clearcoatRoughness: 0.3, vertexColors: true });
+    const rails = new THREE.InstancedMesh(railingPanel(w, h), paint(), spots.length);
     spots.forEach((m, i) => rails.setMatrixAt(i, m));
     rails.computeBoundingSphere();
     rails.receiveShadow = true;
@@ -351,7 +359,7 @@ export class Environment {
       // (A torus is drawn from +x towards +y, which ends up running the other way round.)
       hand.add(new THREE.TorusGeometry(r, 0.1, 8, Math.ceil((to - from) * 30), to - from).rotateX(Math.PI / 2).rotateY(to - Math.PI / 2), { at: [x, 1.2 + h, 0], scale: [1, 0.8, 1] });
     }
-    return [white, rails, hand.mesh(paint, { cast: false })];
+    return [white, rails, hand.mesh(paint(), { cast: false })];
   }
 
   /** Strings of bulbs from the café's roof to a mast by the railing. */
