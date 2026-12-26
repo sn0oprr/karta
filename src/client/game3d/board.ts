@@ -217,6 +217,8 @@ export class Board {
 
   // ── processing ──
   private queue: RoomMessage[] = [];
+  /** The game as the server last told it (the table may still be playing out how it got there). */
+  private latest: RoomView | null = null;
   private processing = false;
   private animating = false;
 
@@ -226,6 +228,8 @@ export class Board {
   private pointerInside = false;
   private hovered: CardObject | null = null;
   private selected: CardObject | null = null;
+  /** The selected card was tapped before the table was ready: once it is, just keep it raised, or play it. */
+  private early: 'raise' | 'play' | null = null;
   private pending = false;
   private choosing = false;
   private lastPointerType = 'mouse';
@@ -275,13 +279,14 @@ export class Board {
 
   push(msg: RoomMessage) {
     this.stage.wake();
+    this.latest = msg.room;
     this.queue.push(msg);
     if (!this.processing) void this.processQueue();
   }
 
   /** Home screen: the camera drifts before a table where three friends are mid-game, with a chair free. */
   showMenu() {
-    this.room = null;
+    this.room = this.latest = null;
     // Whatever the table was in the middle of stops here.
     this.queue = [];
     animator.clear();
@@ -489,7 +494,7 @@ export class Board {
         const prev = this.room;
         if (msg.events.length > 0 && prev && !skip) {
           this.animating = true;
-          this.clearSelection();
+          if (!this.early || !this.nearlyMyTurn) this.clearSelection();
           for (const ev of msg.events) {
             try {
               await this.animateEvent(ev);
@@ -508,6 +513,7 @@ export class Board {
       this.animating = false;
     }
     this.refreshInteractivity();
+    this.catchUp();
   }
 
   private viewOf(seat: number): number {
@@ -1760,6 +1766,21 @@ export class Board {
     );
   }
 
+  /** The local player is next to play a card, only the table is still busy with the moves before. */
+  private get nearlyMyTurn(): boolean {
+    const g = this.latest?.game;
+    return (
+      this.isAnimating &&
+      !!g &&
+      this.latest!.phase === 'playing' &&
+      this.latest!.you.seat !== null &&
+      g.turn === this.latest!.you.seat &&
+      (g.kind !== 'belote' || g.stage === 'playing') &&
+      !this.pending &&
+      !this.choosing
+    );
+  }
+
   /** Belote: is it the local player's turn to speak in the auction (and the table done animating)? */
   get bidReady(): boolean {
     const r = this.room;
@@ -1872,7 +1893,8 @@ export class Board {
   }
 
   private select(c: CardObject) {
-    if (!this.canAct()) {
+    const ready = this.canAct();
+    if (!ready && !this.nearlyMyTurn) {
       const g = this.room?.game;
       if (this.room?.phase === 'playing' && this.mySeat !== null && !this.isAnimating) {
         if (g?.kind === 'belote' && g.stage === 'bidding') this.cb.onInvalid(g.turn === this.mySeat ? 'Bid or pass first' : 'The auction is on');
@@ -1882,16 +1904,30 @@ export class Board {
     }
     if (this.selected && this.selected !== c) this.handLift.set(this.selected, 0);
     this.selected = c;
+    // (Too soon to say what it would take: the table is still changing.)
+    this.early = ready ? null : 'raise';
     this.handLift.set(c, 1);
     c.setGlow(1, GLOW.chosen);
     this.cb.sfx('select');
     this.layoutHand(true, 180);
-    this.showPreview(c);
+    if (ready) this.showPreview(c);
+  }
+
+  /** The table is ready for the local player: a card tapped a moment too soon counts now. */
+  private catchUp() {
+    const { selected: c, early } = this;
+    this.early = null;
+    if (!c || !early) return;
+    const legal = this.beloteLegal();
+    if (!this.canAct() || (legal && !legal.has(c.cardId ?? ''))) this.clearSelection();
+    else this.showPreview(c);
+    if (early === 'play' && this.canAct()) void this.tryPlay(c);
   }
 
   private clearSelection() {
     if (this.selected) this.handLift.set(this.selected, 0);
     this.selected = null;
+    this.early = null;
     this.showPreview(this.hovered);
     this.layoutHand(true, 180);
     this.refreshInteractivity();
@@ -1927,6 +1963,7 @@ export class Board {
     if (!c.cardId || !g) return;
     if (!this.canAct()) {
       this.select(c);
+      if (this.early) this.early = 'play';
       return;
     }
     if (g.kind === 'belote') {
