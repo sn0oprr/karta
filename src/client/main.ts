@@ -620,6 +620,7 @@ async function boot() {
   const app = new App();
   app.warmCards(makeDeck().map((c) => c.id));
   (window as unknown as { karta: App }).karta = app;
+  if (new URLSearchParams(location.search).has('stats')) void import('./ui/stats').then((m) => m.showStats(app.stage));
   // The splash of index.html lifts once the terrace has been drawn.
   await app.stage.prepare();
   requestAnimationFrame(() => requestAnimationFrame(() => splash?.classList.add('gone')));

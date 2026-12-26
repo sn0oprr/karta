@@ -10,8 +10,9 @@
 - **Bots** in three levels (easy, normal, hard) to fill empty seats, in both games. A bot also plays for anyone who drops out, until they reconnect.
 - **Your café persona.** Pick who you are at the table: eight regulars (El Hajj in his red chechia, the bald café boss in shades, a grandma in her flowered headscarf, a curly-haired student…) with a skin tone and a shirt colour, or one of **the crew**, eleven friends drawn after their own avatars: Rafaa, NiNi Nina, Tha3loub, ta7foun, Sn0opr, Bou3ish, 7saan, habboub, Gratos, Birrrraa3 and Snoussi, each with their own hair, beard, glasses, hat and clothes at the table and their picture in the menus. Picking one of the crew also gives you their name, unless you typed your own; bots stick to the regulars. Then order: an express, a tea with pine nuts, a Boga Cidre, or a chicha that stands beside your chair. Tap your drink on the table (or press **D**) to take a sip or a puff, with real drinking sounds; everyone at the table sees and hears it, and bots sip theirs now and then.
 - **Quality of life:** an optional turn timer, reconnecting to your seat after a refresh, text chat, quick Tunisian reactions ("Ya3tik sa77a!", "Mabrouk!"), a rules screen, and procedural sound effects (darbuka on a chkobba!).
-- **Graphics that fit the device.** Soft shadows, sky light, glow, contact shading and a gentle blur on the distance, as far as the device can afford them. The game picks a level from what the device says about itself and steps down when frames come late; `?gfx=high`, `medium` or `low` in the address fixes one.
-- **All art is drawn in code.** Card faces (figures wearing a chechia, a golden 7♦, and the 8, 9 and 10 of the Belote deck), the trump token, the terrace with the village and the gulf below it, the avatars (the crew's included), the drinks and the interface's icons need no external assets. The exceptions are the crew's portraits in `src/client/assets/crew/` (cropped from their avatars, for the menus) and the four drinking recordings in `src/client/assets/sounds/` (each holds several sips; the game finds them by loudness and plays one per tap). Sound effects are synthesized.
+- **Graphics that fit the device.** Soft shadows, sky light, glow, contact shading and a gentle blur on the distance, as far as the device can afford them. The game picks a level from what the device says about itself and steps down when frames come late (but not when it is the phone that holds back, as iPhones do in Low Power Mode); `?gfx=high`, `medium` or `low` in the address fixes one. Phones draw at half the rate while nothing but the breeze moves, which keeps them cool.
+- **Slow on somebody's phone?** Have them open the game with `?stats` in the address (`https://karta.gamez.tn/?stats`), play a little and send a screenshot: it shows how many frames the screen asks for and how many are drawn, the longest stall, the size of the picture, and how fast the server answers. A screen that asks for 30 a second is in Low Power Mode, or hot.
+- **All art is drawn in code.** Card faces (figures wearing a chechia, a golden 7♦, and the 8, 9 and 10 of the Belote deck), the trump token, the terrace with the village and the gulf below it, the avatars (the crew's included), the drinks and the interface's icons need no external assets. The exceptions are the crew's portraits in `src/client/assets/crew/` (cropped from their avatars, for the menus), the drinks' pictures in `src/client/assets/drinks/` (photographs of the 3D ones, so that no phone has to draw them just for a button) and the four drinking recordings in `src/client/assets/sounds/` (each holds several sips; the game finds them by loudness and plays one per tap). Sound effects are synthesized.
 
 ## Chkobba rules implemented
 
@@ -98,8 +99,8 @@ src/server/   Express + Socket.IO: rooms, the live list of tables, seats, specta
               voice signaling; each game plugs into the room through tables.ts
 src/client/
   game3d/     Three.js scene:
-              - stage.ts (renderer, frame loop), look.ts (colours, sun, sky light), post.ts (effects), quality.ts,
-                shaders.ts (gets the shaders ready before the first picture)
+              - stage.ts (renderer, frame loop: full speed when something moves, calm otherwise), look.ts (colours, sun,
+                sky light), post.ts (effects), quality.ts, shaders.ts (gets shaders ready before they are needed)
               - environment.ts, facade.ts, planting.ts, village.ts, sky.ts: the terrace and all around it
               - table.ts, furniture.ts, kilim.ts, drinks.ts, fx.ts (glow, confetti, smoke)
               - cardMesh.ts, cardArt.ts, cardFigures.ts: the cards; trumpToken.ts
@@ -107,7 +108,7 @@ src/client/
               - board.ts plays the game out on the table (Chkobba captures, Belote auction and tricks) and moves the
                 camera (viewFit.ts); layout.ts, tween.ts; portrait.ts draws the pictures for the menus
   ui/         DOM overlay: home (with the list of tables), lobby, café menu, HUD, name tags, bidding, results, chat,
-              reactions, voice panel; icons.ts draws the icons
+              reactions, voice panel; icons.ts draws the icons, stats.ts the numbers of `?stats`
   styles.css  the interface's design: colours, type, buttons, panels, and how it adapts to phones
   voice.ts    WebRTC mesh voice chat
   sfx.ts      WebAudio procedural sound effects (drinkAudio.ts plays the drinking recordings)
