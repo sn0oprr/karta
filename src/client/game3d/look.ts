@@ -96,6 +96,8 @@ vec3 kartaSky( vec3 d ) {
 
 /** Tone mapping, colour space and shadow type, the same for every renderer. */
 export function setupRenderer(renderer: THREE.WebGLRenderer, shadows: boolean) {
+  // (Asking how each shader turned out makes the page wait for it. Players have nothing to do with the answer.)
+  renderer.debug.checkShaderErrors = import.meta.env.DEV;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.CustomToneMapping;
   renderer.toneMappingExposure = EXPOSURE;

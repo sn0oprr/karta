@@ -67,8 +67,9 @@ export class Stage {
   constructor(container: HTMLElement) {
     this.container = container;
     const post = canPostProcess();
-    // (With post-processing the scene's own image is the smoothed one, not the canvas.)
-    this.renderer = new THREE.WebGLRenderer({ antialias: !post, powerPreference: 'high-performance' });
+    // (With post-processing the scene's own image is the smoothed one, not the canvas. Phones have just the one GPU, and
+    // Safari on iOS 17 could draw several times slower when asked for a fast one: webkit.org/b/276959)
+    this.renderer = new THREE.WebGLRenderer({ antialias: !post, powerPreference: this.touch ? 'default' : 'high-performance' });
     const forced = new URLSearchParams(location.search).get('gfx');
     const tier = pickTier({
       forced,
@@ -297,11 +298,25 @@ export class Stage {
   async prepare(): Promise<void> {
     this.preparing = true;
     try {
-      await (this.post ? this.post.compile(this.scene, this.camera) : compileFor(this.renderer, this.scene, this.camera));
+      await (this.post ? this.post.compile(this.scene, this.camera) : compileFor(this.renderer, this.scene, this.camera, { spell: Infinity }));
     } finally {
       this.preparing = false;
       this.settle();
     }
+  }
+
+  /**
+   * Shows something that has just come into the scene (or changed its materials) once its shaders are ready. They mostly
+   * are, from the splash or an earlier table. If not, and it were drawn all the same, the page would stand still for them.
+   */
+  introduce(object: THREE.Object3D) {
+    if (!this.drawn) return; // (the splash is still up, and waits for everything)
+    object.visible = false;
+    void compileFor(this.renderer, object, this.camera, { scene: this.scene, target: this.post?.target }).then(() => {
+      object.visible = true;
+      this.settle();
+      this.wake();
+    });
   }
 
   private frame(now: number) {

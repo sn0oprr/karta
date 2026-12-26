@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Karta drink preview</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 20px;
+        background: #f6e7cf;
+        color: #1d1b2e;
+        font-family: 'Fredoka', system-ui, sans-serif;
+      }
+      h1 {
+        font-family: 'Lilita One', 'Fredoka', system-ui, sans-serif;
+        font-weight: 400;
+        margin: 0 0 4px;
+        font-size: 26px;
+      }
+      p {
+        margin: 0 0 16px;
+        color: #6b6478;
+      }
+      #app {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 24px;
+      }
+      .drink {
+        display: grid;
+        grid-template-rows: auto 200px 200px auto;
+        gap: 10px;
+        place-items: center;
+        min-width: 200px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Karta — drink pictures</h1>
+    <p>Above: the picture in the game. Below: the 3D drink, photographed now.</p>
+    <div id="app"></div>
+    <script type="module" src="/src/client/dev/drinkPreview.ts"></script>
+  </body>
+</html>

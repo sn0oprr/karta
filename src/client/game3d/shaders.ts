@@ -41,14 +41,47 @@ export function drawByShader(renderer: THREE.WebGLRenderer) {
 /** After this long, go on: whatever is not ready is waited for when it is drawn. */
 const PATIENCE_MS = 8000;
 
-/** Compiles all that `scene` needs to be drawn, side by side and off the page's thread where the browser can. */
-export async function compileFor(renderer: THREE.WebGLRenderer, scene: THREE.Object3D, camera: THREE.Camera): Promise<void> {
+export interface CompileOptions {
+  /** The scene it stands in, when it is not a scene itself. */
+  scene?: THREE.Scene;
+  /** The image it is drawn into (by default the canvas): colours leave the shader in another form for each. */
+  target?: THREE.WebGLRenderTarget | null;
+  /** How long the page may be kept busy at a time (ms): by default half a frame, so that whatever moves goes on moving. */
+  spell?: number;
+}
+
+/** Compiles all that `what` needs to be drawn, side by side and off the page's thread where the browser can. */
+export async function compileFor(renderer: THREE.WebGLRenderer, what: THREE.Object3D, camera: THREE.Camera, { scene = what as THREE.Scene, target = null, spell = 8 }: CompileOptions = {}): Promise<void> {
+  let since = performance.now();
+  const until = since + PATIENCE_MS;
+  const pause = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    since = performance.now();
+  };
   try {
-    // (Asked for something this browser cannot do, three.js would grumble in the console.)
-    const parallel = renderer.extensions.has('KHR_parallel_shader_compile');
-    const done = parallel ? renderer.compileAsync(scene, camera) : renderer.compile(scene, camera);
-    keepPrograms(renderer);
-    await Promise.race([done, new Promise((resolve) => setTimeout(resolve, PATIENCE_MS))]);
+    const drawn: THREE.Object3D[] = [];
+    what.traverse((o) => void ('material' in o && drawn.push(o)));
+    const programs = new Set<Program>();
+    for (const o of drawn) {
+      // (Frames may be drawn in between, into images of their own.)
+      const current = renderer.getRenderTarget();
+      renderer.setRenderTarget(target);
+      for (const m of renderer.compile(o, camera, scene)) {
+        const program = programOf(renderer, m);
+        if (program) programs.add(program);
+      }
+      renderer.setRenderTarget(current);
+      keepPrograms(renderer);
+      if (performance.now() - since > spell) await pause();
+    }
+    for (const program of programs) {
+      while (!program.isReady() && performance.now() < until) await pause();
+      if (!program.isReady()) return;
+      // The first time a shader is used, the page waits for the names of all it can be told. That is done here, too.
+      program.getUniforms();
+      program.getAttributes();
+      if (performance.now() - since > spell) await pause();
+    }
   } catch {
     // Nothing is lost: three.js compiles what it lacks when it draws.
   }

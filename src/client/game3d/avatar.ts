@@ -398,9 +398,9 @@ export class Avatar {
     });
   }
 
-  /** Dims the avatar (away / empty seat preview). */
-  setFaded(faded: boolean) {
-    if (faded === this.ghosts.length > 0) return;
+  /** Dims the avatar (away / empty seat preview); true if that changed it. */
+  setFaded(faded: boolean): boolean {
+    if (faded === this.ghosts.length > 0) return false;
     for (const m of this.ownMats) {
       // (Glasses are see-through already.)
       const base = m.userData as { transparent?: boolean };
@@ -423,6 +423,7 @@ export class Avatar {
       for (const g of this.ghosts) g.removeFromParent();
       this.ghosts = [];
     }
+    return true;
   }
 
   update(dt: number, time: number) {

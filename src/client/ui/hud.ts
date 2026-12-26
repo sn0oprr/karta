@@ -1,7 +1,8 @@
 import { suitName } from '../../shared/cards';
 import { teamOf } from '../../shared/chkobba';
 import { contractLabel } from '../../shared/belote';
-import type { BeloteView, RoomView } from '../../shared/protocol';
+import type { BeloteView, DrinkId, RoomView } from '../../shared/protocol';
+import { drinkPicture } from '../drinkPictures';
 import type { Rect } from '../game3d/viewFit';
 import { sfx } from '../sfx';
 import { copyText, h, toast } from './dom';
@@ -244,9 +245,9 @@ export class Hud {
     );
   }
 
-  /** The café button shows what you are drinking (its picture, when one can be drawn). */
-  setDrink(picture: HTMLImageElement | null) {
-    this.cafeBtn.replaceChildren(picture ?? icon('cup'));
+  /** The café button shows what you are drinking. */
+  setDrink(drink: DrinkId) {
+    this.cafeBtn.replaceChildren(drinkPicture(drink));
   }
 
   setUnread(n: number) {

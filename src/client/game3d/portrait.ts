@@ -1,7 +1,9 @@
 /**
- * A small second renderer for the café menu: character portraits, drink pictures, and a live
- * preview of "you" (your character, skin, shirt and order) that sips when you tap it. It is lit like
- * the terrace.
+ * A small second renderer for the café menu: character portraits, and a live preview of "you" (your
+ * character, skin, shirt and order) that sips when you tap it. It is lit like the terrace.
+ *
+ * It only ever works for what is on screen. A phone shows the café menu further down than most players
+ * scroll, and would otherwise build a second scene, shaders and all, just as it sits down at the table.
  */
 import * as THREE from 'three';
 import { AVATAR_COLORS, type CharacterId, type DrinkId, isCrew } from '../../shared/protocol';
@@ -14,7 +16,7 @@ import { Smoke } from './fx';
 import { addLightRig, castShadows, environmentMap, setupRenderer } from './look';
 import { compileFor } from './shaders';
 
-/** Square render size in pixels (pictures are copied out with their longer side at THUMB). */
+/** Square render size in pixels (pictures are copied out at THUMB). */
 const SIZE = 512;
 const THUMB = 192;
 
@@ -29,8 +31,6 @@ export interface Persona {
 interface Sitter {
   root: THREE.Object3D;
   frame: (cam: THREE.PerspectiveCamera) => void;
-  /** Cuts the empty margins off, so that a tall bottle and a wide cup both fill their tile. */
-  trim?: boolean;
   dispose: () => void;
 }
 
@@ -61,7 +61,17 @@ export class PortraitStudio {
   /** A picture is being taken. */
   private taking = false;
   private smoke = new Smoke(this.liveScene, 40);
+  /** Who the live preview should show, and who it does. */
   private persona: Persona | null = null;
+  private shown: Persona | null = null;
+  /** The live preview and the images waiting for a picture, as far as they are on screen. */
+  private readonly inView = new Set<Element>();
+  private readonly watcher = new IntersectionObserver((entries) => {
+    for (const { target, isIntersecting } of entries) {
+      if (isIntersecting) this.inView.add(target);
+      else this.inView.delete(target);
+    }
+  });
   private avatar: Avatar | null = null;
   private drink: DrinkProp | null = null;
   private avatarKey = '';
@@ -78,6 +88,7 @@ export class PortraitStudio {
     this.canvas.width = this.canvas.height = SIZE;
     this.liveCamera.position.set(-3.6, 4.5, -11.6);
     this.liveCamera.lookAt(-0.85, 1.72, -0.6);
+    this.watcher.observe(this.canvas);
   }
 
   /** The renderer, made when the first picture is due: the start of the game does not wait for it. */
@@ -105,43 +116,22 @@ export class PortraitStudio {
   }
 
   /** Takes the picture and returns it as an image URL. */
-  private async snapshot(r: THREE.WebGLRenderer, { root, frame, trim, dispose }: Sitter): Promise<string> {
+  private async snapshot(r: THREE.WebGLRenderer, { root, frame, dispose }: Sitter): Promise<string> {
     this.thumbScene.add(root);
     frame(this.camera);
     this.camera.updateProjectionMatrix();
     await compileFor(r, this.thumbScene, this.camera);
     r.render(this.thumbScene, this.camera);
-    const { x, y, w, h } = trim ? this.painted(r) : { x: 0, y: 0, w: SIZE, h: SIZE };
-    const scale = THUMB / Math.max(w, h);
-    this.copy.width = Math.max(1, Math.round(w * scale));
-    this.copy.height = Math.max(1, Math.round(h * scale));
+    this.copy.width = this.copy.height = THUMB;
     const ctx = this.copy.getContext('2d')!;
     ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(this.canvas, x, y, w, h, 0, 0, this.copy.width, this.copy.height);
+    ctx.drawImage(this.canvas, 0, 0, SIZE, SIZE, 0, 0, THUMB, THUMB);
     this.thumbScene.remove(root);
     dispose();
     // Put the live preview back before the browser shows the canvas.
     if (this.live === 'ready' && this.visible()) r.render(this.liveScene, this.liveCamera);
     else r.clear();
     return this.copy.toDataURL('image/png');
-  }
-
-  /** The part of the canvas that was just drawn on. */
-  private painted(r: THREE.WebGLRenderer) {
-    const gl = r.getContext();
-    const px = new Uint8Array(SIZE * SIZE * 4);
-    gl.readPixels(0, 0, SIZE, SIZE, gl.RGBA, gl.UNSIGNED_BYTE, px);
-    let [x0, y0, x1, y1] = [SIZE, SIZE, -1, -1];
-    for (let i = 3; i < px.length; i += 4) {
-      if (px[i]! < 24) continue;
-      const x = (i >> 2) % SIZE;
-      const y = SIZE - 1 - Math.floor((i >> 2) / SIZE); // (rows are read from the bottom)
-      x0 = Math.min(x0, x);
-      x1 = Math.max(x1, x);
-      y0 = Math.min(y0, y);
-      y1 = Math.max(y1, y);
-    }
-    return x1 < 0 ? { x: 0, y: 0, w: SIZE, h: SIZE } : { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
   }
 
   /**
@@ -156,23 +146,35 @@ export class PortraitStudio {
     const src = known ?? this.latest.get(subject);
     if (src) img.src = src;
     if (known) return img;
+    this.watcher.observe(img);
     const job = this.jobs.get(key);
     if (job) job.waiting.push(img);
     else this.jobs.set(key, { subject, pose, waiting: [img] });
     return img;
   }
 
+  private forget(img: Element) {
+    this.watcher.unobserve(img);
+    this.inView.delete(img);
+  }
+
   /** Takes the next picture somebody is looking at. */
   private async work() {
     if (this.taking) return;
     for (const [key, job] of this.jobs) {
+      for (const img of job.waiting) if (!img.isConnected) this.forget(img);
       job.waiting = job.waiting.filter((img) => img.isConnected);
       if (!job.waiting.length) this.jobs.delete(key);
-      else if (job.waiting.some((img) => img.offsetParent)) {
+      else if (job.waiting.some((img) => this.inView.has(img))) {
         const r = this.gl();
         if (!r) {
           // (Whoever asks from now on gets no picture, and shows something else.)
-          for (const { waiting } of this.jobs.values()) for (const img of waiting) img.remove();
+          for (const { waiting } of this.jobs.values()) {
+            for (const img of waiting) {
+              this.forget(img);
+              img.remove();
+            }
+          }
           this.jobs.clear();
           return;
         }
@@ -181,7 +183,10 @@ export class PortraitStudio {
           const url = await this.snapshot(r, job.pose());
           this.urls.set(key, url);
           this.latest.set(job.subject, url);
-          for (const img of job.waiting) img.src = url;
+          for (const img of job.waiting) {
+            this.forget(img);
+            img.src = url;
+          }
         } finally {
           this.jobs.delete(key);
           this.taking = false;
@@ -215,40 +220,17 @@ export class PortraitStudio {
     });
   }
 
-  /** Picture of a drink for the café menu; null without WebGL. */
-  drinkPicture(id: DrinkId): HTMLImageElement | null {
-    return this.picture(id, id, () => {
-      const prop = new DrinkProp(id);
-      prop.root.rotation.y = -0.5;
-      prop.root.updateMatrixWorld(true);
-      // Frame the visible parts (the click target is bigger than the drink).
-      prop.hit.removeFromParent();
-      const box = new THREE.Box3().setFromObject(prop.root);
-      const centre = box.getCenter(new THREE.Vector3());
-      const size = box.getSize(new THREE.Vector3());
-      return {
-        root: prop.root,
-        trim: true,
-        frame: (cam) => {
-          cam.fov = 24;
-          const dist = (Math.max(size.x, size.y, size.z) * 0.56) / Math.tan(THREE.MathUtils.degToRad(12));
-          cam.position.set(centre.x, centre.y + dist * 0.36, centre.z - dist);
-          cam.lookAt(centre);
-        },
-        dispose: () => {
-          prop.root.add(prop.hit);
-          prop.dispose();
-        },
-      };
-    });
-  }
-
   // ─────────────────────────────── live preview ───────────────────────────────
 
-  /** Shows `p` in the live preview; a new order is tasted right away (with its sound). */
+  /** Shows `p` in the live preview (from when it is next on screen). */
   setPersona(p: Persona) {
-    const prev = this.persona;
     this.persona = { ...p };
+  }
+
+  /** Has `p` take the seat; a new order is tasted right away (with its sound). */
+  private seat(p: Persona) {
+    const prev = this.shown;
+    this.shown = p;
     const key = `${p.character}|${p.skin}`;
     if (key !== this.avatarKey || !this.avatar) {
       this.avatar?.root.removeFromParent();
@@ -280,7 +262,7 @@ export class PortraitStudio {
   }
 
   private visible(): boolean {
-    return this.canvas.isConnected && this.canvas.offsetParent !== null;
+    return this.inView.has(this.canvas);
   }
 
   /** Sip from the preview (with sound when the player asked for it). */
@@ -309,6 +291,7 @@ export class PortraitStudio {
     if (!this.persona || !this.visible()) return;
     const r = this.gl();
     if (!r) return;
+    if (this.persona !== this.shown) this.seat(this.persona);
     if (this.live === 'new') {
       this.live = 'compiling';
       void compileFor(r, this.liveScene, this.liveCamera).then(() => {

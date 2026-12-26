@@ -382,21 +382,24 @@ export class PostPipeline {
     }
   }
 
-  /** Compiles the shaders of `world` and of the effects, for the images they are drawn into. */
+  /** The image the scene is drawn into. */
+  get target(): THREE.WebGLRenderTarget | null {
+    return this.scene;
+  }
+
+  /** Compiles the shaders of `world` and of the effects, for the images they are drawn into. (All at one go: the splash is still up.) */
   async compile(world: THREE.Scene, camera: THREE.Camera) {
-    const r = this.renderer;
-    const q = this.quality;
+    const { renderer: r, quality: q, target } = this;
+    const spell = Infinity;
     const mats = [
       ...(q.bloom ? [this.brightMat, this.downMat, this.upMat] : []),
       ...(q.ao ? [this.aoMat, this.aoBlurMat] : []),
       ...(q.depthOfField ? [this.farMat, this.farBlurMat] : []),
     ];
-    r.setRenderTarget(this.scene);
-    const waits = [compileFor(r, world, camera)];
+    const waits = [compileFor(r, world, camera, { target, spell })];
     for (const mat of [...mats, this.finalMat]) {
       this.tri.material = mat;
-      if (mat === this.finalMat) r.setRenderTarget(null);
-      waits.push(compileFor(r, this.screen, this.flat));
+      waits.push(compileFor(r, this.screen, this.flat, { target: mat === this.finalMat ? null : target, spell }));
     }
     await Promise.all(waits);
   }

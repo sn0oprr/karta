@@ -9,6 +9,7 @@ import {
   SKIN_TONES,
   isCrew,
 } from '../../shared/protocol';
+import { drinkPicture } from '../drinkPictures';
 import type { PortraitStudio } from '../game3d/portrait';
 import { profile } from '../identity';
 import { sfx } from '../sfx';
@@ -88,9 +89,8 @@ export class CafePicker {
     this.nameEl.replaceChildren(h('b', null, who.name), h('span', null, drink.name));
 
     this.drinksEl.replaceChildren(
-      ...DRINKS.map((d) => {
-        const img = this.studio.drinkPicture(d.id);
-        return h(
+      ...DRINKS.map((d) =>
+        h(
           'button',
           {
             class: `cafe-drink ${d.id === me.drink ? 'on' : ''}`,
@@ -98,10 +98,10 @@ export class CafePicker {
             'aria-pressed': d.id === me.drink ? 'true' : 'false',
             onclick: () => d.id !== me.drink && this.pick({ drink: d.id }),
           },
-          img ?? h('span', { class: 'emoji' }, d.icon),
+          drinkPicture(d.id),
           h('span', null, d.name),
-        );
-      }),
+        ),
+      ),
     );
 
     const tile = (c: (typeof CHARACTERS)[number]) => {

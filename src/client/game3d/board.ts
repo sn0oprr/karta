@@ -600,10 +600,11 @@ export class Board {
           this.avatars[s] = av;
           this.avatarKeys[s] = key;
           this.group.add(av.root);
+          this.stage.introduce(av.root);
           this.stage.settle();
         }
         av.setColor(AVATAR_COLORS[player.color] ?? AVATAR_COLORS[0]);
-        av.setFaded(!player.connected);
+        if (av.setFaded(!player.connected)) this.stage.introduce(av.root);
         const v = this.viewOf(s);
         av.root.position.copy(avatarPosition(v, n));
         av.root.rotation.y = viewYaw(v, n);
@@ -658,6 +659,7 @@ export class Board {
     this.drinks[seat] = prop;
     this.drinkKeys[seat] = key;
     this.group.add(prop.root);
+    this.stage.introduce(prop.root);
     this.positionDrink(seat);
     if (served) {
       prop.root.scale.setScalar(0.01);

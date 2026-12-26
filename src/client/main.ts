@@ -20,6 +20,7 @@ import {
 } from '../shared/protocol';
 import { teamOf } from '../shared/teams';
 import { drinkAudio } from './drinkAudio';
+import { drinkPicture } from './drinkPictures';
 import { Board, type SfxName } from './game3d/board';
 import { ensureCardFonts } from './game3d/cardArt';
 import { prewarmCardTextures, setCardDetail } from './game3d/cardMesh';
@@ -138,7 +139,7 @@ class App {
       saveProfile(withDefaultName(patch));
       this.net.updateProfile();
       this.cafe.render();
-      this.hud.setDrink(this.studio.drinkPicture(profile.drink));
+      this.hud.setDrink(profile.drink);
       drinkAudio.prefetch(profile.drink);
     });
     this.cafePop = h(
@@ -306,14 +307,17 @@ class App {
 
   private beloteWarm = false;
 
-  /** Builds card faces in an idle moment, so that the first deal does not stutter. */
+  /** Builds card faces in idle moments, a few at a time, so that neither this nor the first deal stutters. */
   warmCards(ids: string[]) {
+    const left = [...ids];
     const warm = () => {
-      prewarmCardTextures(this.stage.renderer, ids);
+      prewarmCardTextures(this.stage.renderer, left.splice(0, 3));
       this.stage.settle();
+      if (left.length) later(50);
     };
-    if ('requestIdleCallback' in window) (window as Window).requestIdleCallback(warm, { timeout: 1500 });
-    else setTimeout(warm, 300);
+    // (Safari has no idle callbacks.)
+    const later = (ms: number) => ('requestIdleCallback' in window ? (window as Window).requestIdleCallback(warm, { timeout: 500 }) : setTimeout(warm, ms));
+    later(300);
   }
 
   private onRoomMessage(m: RoomMessage) {
@@ -334,7 +338,7 @@ class App {
       const prev = before.get(p.id);
       if (prev && prev !== p.drink) {
         const d = drinkInfo(p.drink);
-        this.tags.bubble(p.id, this.studio.drinkPicture(p.drink) ?? d.icon, d.order);
+        this.tags.bubble(p.id, drinkPicture(p.drink), d.order);
       }
     }
     // Meta (lobby, voice, tags) reacts immediately; the board animates game events in order.
@@ -562,7 +566,7 @@ class App {
     if (!this.roomLayer.parentElement) uiRoot.appendChild(this.roomLayer);
     // The colour may have changed on the home screen.
     this.cafe.render();
-    this.hud.setDrink(this.studio.drinkPicture(profile.drink));
+    this.hud.setDrink(profile.drink);
     drinkAudio.prefetch(profile.drink);
     sfx.play('join');
   }

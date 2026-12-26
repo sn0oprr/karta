@@ -49,7 +49,7 @@ npm install
 npm run dev          # game server on :3000 + Vite on :5173 (proxied)
 ```
 
-Open http://localhost:5173, create a table, and open the invite link in another browser (or a private window) to play against yourself. You can also add bots. Dev-only sheets: `/card-preview.html` (card art) and `/avatar-preview.html` (every crew member's portrait beside their 3D figure).
+Open http://localhost:5173, create a table, and open the invite link in another browser (or a private window) to play against yourself. You can also add bots. Dev-only sheets: `/card-preview.html` (card art), `/avatar-preview.html` (every crew member's portrait beside their 3D figure) and `/drink-preview.html` (the drinks' pictures; take new ones there after changing how a drink looks).
 
 ```bash
 npm test             # rules engines, bots, layouts, and a multiplayer server suite over real sockets (both games)
