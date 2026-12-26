@@ -105,6 +105,11 @@ class Animator {
     }
   }
 
+  /** Is anything running, or due? */
+  get busy(): boolean {
+    return this.items.length > 0;
+  }
+
   /** Is an animation owned by `owner` still running? */
   isRunning(owner: object): boolean {
     return this.items.some((it) => it.owner === owner && !it.done);

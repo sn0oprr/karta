@@ -207,8 +207,13 @@ export class Confetti {
     for (const mesh of this.kinds) mesh.visible = true;
   }
 
+  /** Is any of it in the air, or still on the table? */
+  get about(): boolean {
+    return this.kinds[0]!.visible;
+  }
+
   update(dt: number) {
-    if (!this.kinds[0]!.visible) return;
+    if (!this.about) return;
     const { flakes, dummy } = this;
     const [paper, stars] = this.kinds as [THREE.InstancedMesh, THREE.InstancedMesh];
     const reach = FELT_HALF - 0.1;

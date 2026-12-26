@@ -14,6 +14,11 @@ export interface OverlaySource {
   panel: () => Rect | null;
 }
 
+/** Least time between frames at 30 a second (a little under it: displays are not that punctual). */
+const SPARING_MS = 1000 / 30 - 4;
+/** The full rate goes on this long after the last thing that moved: heads turn on, a light still opens. */
+const LINGER_MS = 600;
+
 const sameRect = (a: Rect, b: Rect) =>
   Math.abs(a.left - b.left) < 2 && Math.abs(a.top - b.top) < 2 && Math.abs(a.right - b.right) < 2 && Math.abs(a.bottom - b.bottom) < 2;
 
@@ -35,9 +40,15 @@ export class Stage {
   /** The size the resize callbacks last saw. */
   private notifiedW = 0;
   private notifiedH = 0;
+  /** When a frame was last asked for, and last drawn. */
+  private asked = performance.now();
   private last = performance.now();
   private running = false;
   private drawn = 0;
+  private shadowsAt = -Infinity;
+  private awakeUntil = 0;
+  /** A phone or a tablet: it runs on a battery, in somebody's hand. */
+  private readonly touch = matchMedia('(pointer: coarse)').matches;
   /** Nothing is drawn until the shaders are ready (see `prepare`). */
   preparing = false;
   private shakeAmount = 0;
@@ -61,7 +72,7 @@ export class Stage {
     const forced = new URLSearchParams(location.search).get('gfx');
     const tier = pickTier({
       forced,
-      touch: matchMedia('(pointer: coarse)').matches,
+      touch: this.touch,
       cores: navigator.hardwareConcurrency || 0,
       gpu: this.gpuName(),
     });
@@ -153,6 +164,7 @@ export class Stage {
     this.announceTier();
     this.post?.configure(q);
     setShadowMapSize(this.sun, q.shadowMap);
+    this.shadowsAt = -Infinity;
     this.sizeBuffers();
     if (!taps) return;
     // Shaders already compiled keep their old, dearer shadows until a define tells them apart.
@@ -168,6 +180,15 @@ export class Stage {
   /** Where the scenery starts to soften: `start` units from the camera, fully soft `span` further. */
   setBackground(start: number, span: number) {
     this.post?.setBackground(start, span);
+  }
+
+  /**
+   * Something moves, or is about to (a card, the camera, a finger on the table): draw at the full rate for a while.
+   * In between, when only the breeze moves, a phone draws every other frame and leaves the shadows alone most of the
+   * time. Nobody sees that, and it keeps the phone cool: a hot one slows down, and the game with it.
+   */
+  wake(ms = LINGER_MS) {
+    this.awakeUntil = Math.max(this.awakeUntil, performance.now() + ms);
   }
 
   /** Something heavy just loaded: do not judge the device by the next few frames. */
@@ -251,6 +272,7 @@ export class Stage {
     }
     this.notifiedW = w;
     this.notifiedH = h;
+    this.wake();
     this.refreshOverlay(true);
     for (const cb of this.resizeCallbacks) cb(w, h);
   }
@@ -263,7 +285,7 @@ export class Stage {
   start() {
     if (this.running) return;
     this.running = true;
-    this.last = performance.now();
+    this.asked = this.last = performance.now();
     this.settle();
     this.renderer.setAnimationLoop((now: number) => this.frame(now));
   }
@@ -283,7 +305,12 @@ export class Stage {
   }
 
   private frame(now: number) {
-    this.governor?.frame(now, now - this.last);
+    this.governor?.frame(now, now - this.asked, this.asked !== this.last);
+    this.asked = now;
+    if (animator.busy || this.shakeAmount > 0) this.wake();
+    const awake = now < this.awakeUntil;
+    if (!awake && this.governor?.wantsRest) return;
+    if ((this.quality.steady || (this.touch && !awake)) && now - this.last < SPARING_MS) return;
     const dt = Math.min(0.1, (now - this.last) / 1000);
     this.last = now;
     animator.tick(now);
@@ -301,13 +328,17 @@ export class Stage {
       this.camera.position.add(this.shakeOffset);
       this.shakeAmount *= Math.pow(0.015, dt);
     } else this.shakeAmount = 0;
-    this.draw();
+    this.draw(now, awake);
     if (shaking) this.camera.position.sub(this.shakeOffset);
   }
 
-  private draw() {
+  private draw(now: number, awake: boolean) {
     if (this.preparing) return;
-    this.renderer.shadowMap.needsUpdate = this.drawn++ % this.quality.shadowEvery === 0;
+    const { shadowEvery, shadowRest } = this.quality;
+    const due = awake ? this.drawn % shadowEvery === 0 : now - this.shadowsAt >= shadowRest;
+    if (due) this.shadowsAt = now;
+    this.drawn++;
+    this.renderer.shadowMap.needsUpdate = due;
     if (this.post) this.post.render(this.scene, this.camera);
     else this.renderer.render(this.scene, this.camera);
     keepPrograms(this.renderer);

@@ -274,6 +274,7 @@ export class Board {
   // ═══════════════════════════════ public API ═══════════════════════════════
 
   push(msg: RoomMessage) {
+    this.stage.wake();
     this.queue.push(msg);
     if (!this.processing) void this.processQueue();
   }
@@ -528,6 +529,7 @@ export class Board {
     this.syncDrinks(room);
     this.syncCards(room, layoutChanged);
     this.syncTurn(room);
+    this.stage.wake();
     if (this.cameraMode !== 'seat') this.setCamera('seat');
     else if (layoutChanged) this.setCamera('seat', true);
   }
@@ -1722,11 +1724,13 @@ export class Board {
     if (this.camBlend < 1) {
       this.camBlend = Math.min(1, this.camBlend + dt / 1.4);
       this.applyCamera(this.camBlend);
+      this.stage.wake();
     } else this.applyCamera(1);
 
     for (const av of this.avatars) av?.update(dt, time);
     for (const d of this.drinks) d?.update(dt, time, this.smoke);
     this.confetti.update(dt);
+    if (this.confetti.about) this.stage.wake();
     this.shockwave.update(dt);
     this.smoke.update(dt);
 
@@ -1782,6 +1786,7 @@ export class Board {
   private setupInput() {
     const el = this.stage.renderer.domElement;
     const updatePointer = (e: PointerEvent) => {
+      this.stage.wake();
       const rect = el.getBoundingClientRect();
       this.pointer.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
       this.lastPointerType = e.pointerType;

@@ -23,12 +23,16 @@ export interface Quality {
   shadowTaps: number;
   /** The shadows are redrawn every so many frames: soft as they are, nobody sees them lag. */
   shadowEvery: number;
+  /** While nothing moves but somebody's breath, they are redrawn no sooner than this (ms). */
+  shadowRest: number;
+  /** Draws 30 frames a second at most: an even pace, where a faster one would come in fits and starts. */
+  steady: boolean;
 }
 
 const TIERS: Record<Tier, Quality> = {
-  high: { tier: 'high', pixelRatio: 2, maxPixels: 4.8e6, msaa: 4, ao: true, depthOfField: true, bloom: true, shadowMap: 2048, shadowTaps: 14, shadowEvery: 1 },
-  medium: { tier: 'medium', pixelRatio: 2, maxPixels: 1.7e6, msaa: 4, ao: false, depthOfField: false, bloom: true, shadowMap: 1536, shadowTaps: 9, shadowEvery: 2 },
-  low: { tier: 'low', pixelRatio: 1.35, maxPixels: 0.9e6, msaa: 2, ao: false, depthOfField: false, bloom: false, shadowMap: 1024, shadowTaps: 5, shadowEvery: 3 },
+  high: { tier: 'high', pixelRatio: 2, maxPixels: 4.8e6, msaa: 4, ao: true, depthOfField: true, bloom: true, shadowMap: 2048, shadowTaps: 14, shadowEvery: 1, shadowRest: 0, steady: false },
+  medium: { tier: 'medium', pixelRatio: 2, maxPixels: 1.7e6, msaa: 4, ao: false, depthOfField: false, bloom: true, shadowMap: 1536, shadowTaps: 9, shadowEvery: 2, shadowRest: 250, steady: false },
+  low: { tier: 'low', pixelRatio: 1.35, maxPixels: 0.9e6, msaa: 2, ao: false, depthOfField: false, bloom: false, shadowMap: 1024, shadowTaps: 5, shadowEvery: 3, shadowRest: 250, steady: false },
 };
 
 /**
@@ -74,7 +78,7 @@ export interface DeviceHints {
   forced: string | null;
   /** A phone or a tablet: a coarse pointer as the main one. */
   touch: boolean;
-  /** Logical processors, 0 when unknown. */
+  /** Logical processors, 0 when unknown. (Safari only ever says 4 or 8: every iPhone has 4, whatever it can do.) */
   cores: number;
   /** The GPU's name, when the browser tells. */
   gpu: string;
@@ -96,15 +100,33 @@ const SETTLE_MS = 2500;
 const TOO_SLOW_MS = 1000 / 45;
 /** Longer gaps are not drawing: a hidden tab, a debugger, a garbage collection. */
 const IGNORE_MS = 250;
+/** Idle frames that tell how often the display asks for one at all. */
+const REST = 5;
+
+/** The value that a share `at` (0…1) of the list lies below. */
+const quantile = (list: number[], at: number) => [...list].sort((a, b) => a - b)[Math.floor(list.length * at)]!;
 
 /**
  * Watches frame times and asks for less when most frames of a window are late: first fewer pixels,
- * then a lower tier. It only ever steps down, so the picture never flickers between two settings.
+ * then a lower tier, at last fewer frames. It only ever steps down, so the picture never flickers
+ * between two settings.
+ *
+ * Late frames may be the display's own doing: iPhones ask for 30 a second and no more in Low Power
+ * Mode, and when they run hot. A poorer picture would not make those come any sooner, so before it
+ * takes anything away the governor has the stage hold still for a moment, and times the display alone.
  */
 export class Governor {
+  /** Time to the next frame, after one that was drawn… */
   private times: number[] = [];
+  /** …and after one that was not. */
+  private own: number[] = [];
+  /** How far apart the display's own frames are, as last timed (0: not yet). */
+  private pace = 0;
   private quietUntil = 0;
   private scale = 1;
+  private steady = false;
+  /** Wants a few frames in which nothing is drawn, as soon as nothing is moving. */
+  wantsRest = false;
 
   constructor(
     private tier: Tier,
@@ -113,7 +135,9 @@ export class Governor {
 
   /** Ignore the next moments: something heavy just loaded. */
   settle(now: number) {
-    this.times.length = 0;
+    this.times = [];
+    this.own = [];
+    this.wantsRest = false;
     this.quietUntil = now + SETTLE_MS;
   }
 
@@ -121,24 +145,33 @@ export class Governor {
     const q = qualityFor(this.tier);
     q.pixelRatio *= this.scale;
     q.maxPixels *= this.scale * this.scale;
+    q.steady = this.steady;
     return q;
   }
 
-  frame(now: number, deltaMs: number) {
-    if (now < this.quietUntil || deltaMs > IGNORE_MS) return;
-    this.times.push(deltaMs);
+  /** The display asks for a frame, `deltaMs` after the last time. `idle`: nothing was drawn then. */
+  frame(now: number, deltaMs: number, idle = false) {
+    if (this.steady || now < this.quietUntil || deltaMs > IGNORE_MS) return;
+    if (idle) this.own.push(deltaMs);
+    else if (this.times.length < WINDOW) this.times.push(deltaMs);
     if (this.times.length < WINDOW) return;
-    const sorted = this.times.sort((a, b) => a - b);
     // The slower third of the frames decides: one hiccup is no reason to degrade.
-    const typical = sorted[Math.floor(WINDOW * 0.66)]!;
+    const typical = quantile(this.times, 0.66);
+    const timed = this.own.length >= REST;
+    if (timed) this.pace = quantile(this.own, 0.5);
+    const late = typical > Math.max(TOO_SLOW_MS, this.pace * 1.35);
+    this.wantsRest = late && !timed;
+    if (this.wantsRest) return;
     this.times = [];
-    if (typical <= TOO_SLOW_MS) return;
+    this.own = [];
+    if (!late) return;
     if (this.scale > 0.8) this.scale = 0.78;
     else {
       const next = ORDER[ORDER.indexOf(this.tier) + 1];
-      if (!next) return;
-      this.tier = next;
-      this.scale = 1;
+      if (next) {
+        this.tier = next;
+        this.scale = 1;
+      } else this.steady = true;
     }
     this.settle(now);
     this.apply(this.quality);

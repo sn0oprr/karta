@@ -60,6 +60,9 @@ export class SeatTags {
   private clockOffset = 0;
   private measuredAt = 0;
   private lastFrame = performance.now();
+  /** What the labels were last placed around, and whether they have all come to rest there. */
+  private around: unknown[] = [];
+  private atRest = false;
   levels = new Map<string, number>();
   voiceMembers = new Map<string, boolean>();
 
@@ -206,8 +209,11 @@ export class SeatTags {
   private measure(el: HTMLElement, spot: Spot, force: boolean) {
     if (!spot.dirty && !force) return;
     spot.dirty = false;
-    spot.w = el.offsetWidth;
-    spot.h = el.offsetHeight;
+    const { offsetWidth: w, offsetHeight: hgt } = el;
+    if (w === spot.w && hgt === spot.h) return;
+    spot.w = w;
+    spot.h = hgt;
+    this.atRest = false;
   }
 
   /**
@@ -248,14 +254,15 @@ export class SeatTags {
     });
     spot.choice = best;
     // Glide between spots rather than jumping (but snap when appearing or after a big move).
-    const far = Math.abs(bestX - spot.x) + Math.abs(bestY - spot.y) > 260;
-    if (!spot.shown || far) {
+    const way = Math.abs(bestX - spot.x) + Math.abs(bestY - spot.y);
+    if (!spot.shown || way > 260 || way < 0.5) {
       spot.x = bestX;
       spot.y = bestY;
     } else {
       const k = 1 - Math.exp(-dt * 14);
       spot.x += (bestX - spot.x) * k;
       spot.y += (bestY - spot.y) * k;
+      this.atRest = false;
     }
     spot.shown = true;
     el.style.transform = `translate(${Math.round(spot.x)}px, ${Math.round(spot.y)}px)`;
@@ -309,61 +316,66 @@ export class SeatTags {
 
     const heads = new Map<number, Rect>();
     for (let s = 0; s < this.tags.length; s++) {
-      const head = this.tags[s]!.el.style.display === 'none' ? null : this.board.seatHeadRect(s);
-      if (head) heads.set(s, head);
+      const tag = this.tags[s]!;
+      const head = tag.el.style.display === 'none' ? null : this.board.seatHeadRect(s);
+      if (head) {
+        heads.set(s, head);
+        this.showState(room, s, tag);
+        this.measure(tag.el, tag.spot, remeasure);
+      } else tag.spot.shown = false;
+      const visibility = head ? '' : 'hidden';
+      if (tag.el.style.visibility !== visibility) tag.el.style.visibility = visibility;
     }
+    const mine = this.myBubbleHost.childElementCount > 0;
+    if (mine) this.measure(this.myBubbleHost, this.mySpot, remeasure);
+    else this.mySpot.shown = false;
+
+    // Finding everyone a place takes a while. Most of the time nothing they are placed around has moved.
+    const hand = this.board.handOnScreen();
+    const { width, height, overlay, panel } = this.stage;
+    const around = [room, width, height, overlay, panel, mine, ...(hand ? Object.values(hand) : []), ...[...heads].flatMap(([s, r]) => [s, ...Object.values(r)])];
+    if (around.length !== this.around.length || around.some((x, i) => x !== this.around[i])) this.atRest = false;
+    this.around = around;
+    if (this.atRest) return;
+    this.atRest = true; // (unless one of them is still on its way)
+
     const avoid: Avoid = {
       cards: this.board.cardAreaOnScreen(),
-      hand: this.board.handOnScreen(),
-      hud: this.stage.panel ? [...this.stage.overlay, this.stage.panel] : this.stage.overlay,
+      hand,
+      hud: panel ? [...overlay, panel] : overlay,
       labels: [],
       heads: [...heads.values()],
     };
-
     // Busiest first: the far player (often squeezed under the HUD), then the others.
     const order = [...heads.keys()].sort((a, b) => heads.get(a)!.top - heads.get(b)!.top);
-    for (let s = 0; s < this.tags.length; s++) {
-      if (!heads.has(s)) {
-        const tag = this.tags[s]!;
-        tag.el.style.visibility = 'hidden';
-        tag.spot.shown = false;
-      }
-    }
     for (const s of order) {
-      const tag = this.tags[s]!;
-      const head = heads.get(s)!;
-      tag.el.style.visibility = '';
-
-      // Turn timer (first: showing or hiding it changes the label's width).
-      const g = room.game;
-      const timed = !!g && !!g.turnDeadline && g.turn === s && room.phase === 'playing';
-      if (timed !== (tag.timer.style.display !== 'none')) {
-        tag.timer.style.display = timed ? '' : 'none';
-        tag.spot.dirty = true;
-      }
-      if (timed) {
-        const total = room.settings.turnSeconds * 1000;
-        const left = g.turnDeadline! + this.clockOffset - Date.now();
-        const frac = Math.max(0, Math.min(1, left / total));
-        tag.timerCircle.setAttribute('stroke-dashoffset', String(RING * (1 - frac)));
-        tag.timer.classList.toggle('urgent', frac < 0.25);
-      }
-
-      this.measure(tag.el, tag.spot, remeasure);
-      const box = this.place(tag.el, tag.spot, this.aroundHead(head, tag.spot.w, tag.spot.h), avoid, dt);
-      avoid.labels.push(box);
-
-      const p = room.seats[s];
-      const level = p ? (this.levels.get(p.id) ?? 0) : 0;
-      tag.el.classList.toggle('speaking', level > 0.08);
+      const { el, spot } = this.tags[s]!;
+      avoid.labels.push(this.place(el, spot, this.aroundHead(heads.get(s)!, spot.w, spot.h), avoid, dt));
     }
-
     // The local player's own speech bubble.
-    if (this.myBubbleHost.childElementCount > 0) {
-      this.measure(this.myBubbleHost, this.mySpot, remeasure);
-      const s = this.mySpot;
-      this.place(this.myBubbleHost, s, this.aroundHand(avoid.hand, s.w, s.h), avoid, dt);
-    } else this.mySpot.shown = false;
+    const own = this.mySpot;
+    if (mine) this.place(this.myBubbleHost, own, this.aroundHand(hand, own.w, own.h), avoid, dt);
+    if (!this.atRest) this.stage.wake(100);
+  }
+
+  /** What a label shows that goes on all the time: the turn's timer, and who is speaking. */
+  private showState(room: RoomView, seat: number, tag: Tag) {
+    const g = room.game;
+    const timed = !!g && !!g.turnDeadline && g.turn === seat && room.phase === 'playing';
+    if (timed !== (tag.timer.style.display !== 'none')) {
+      tag.timer.style.display = timed ? '' : 'none';
+      tag.spot.dirty = true; // (the label's width has changed)
+    }
+    if (timed) {
+      const total = room.settings.turnSeconds * 1000;
+      const left = g.turnDeadline! + this.clockOffset - Date.now();
+      const frac = Math.max(0, Math.min(1, left / total));
+      tag.timerCircle.setAttribute('stroke-dashoffset', String(RING * (1 - frac)));
+      tag.timer.classList.toggle('urgent', frac < 0.25);
+    }
+    const p = room.seats[seat];
+    const level = p ? (this.levels.get(p.id) ?? 0) : 0;
+    tag.el.classList.toggle('speaking', level > 0.08);
   }
 
   get offset() {
